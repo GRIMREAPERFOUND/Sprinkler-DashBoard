@@ -1,12 +1,16 @@
+
 // AgriSmart Node.js backend
-// Node.js 20+ recommended. Receives ESP32 telemetry and serves the dashboard API.
+// Render deployment
+// Node.js 20+
 
 require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+
 const WEATHER_API_KEY = process.env.OPENWEATHER_API_KEY || "";
 const WEATHER_CITY = process.env.WEATHER_CITY || "Romblon,PH";
 const WEATHER_REFRESH_MS = 10 * 60 * 1000;
@@ -20,11 +24,13 @@ const state = {
   uptime: 0,
   pumpState: false,
   mode: "auto",
+
   zones: [
     { zone: 1, connected: false, percentage: null, raw: null, threshold: 45, relayOn: false },
     { zone: 2, connected: false, percentage: null, raw: null, threshold: 55, relayOn: false },
     { zone: 3, connected: false, percentage: null, raw: null, threshold: 60, relayOn: false }
   ],
+
   manualCommand: "",
   weatherAvailable: false,
   rainDetected: true,
@@ -33,8 +39,13 @@ const state = {
 };
 
 function isDeviceOnline() {
-  return state.lastTelemetryAt > 0 && Date.now() - state.lastTelemetryAt < 12000;
+  return (
+    state.lastTelemetryAt > 0 &&
+    Date.now() - state.lastTelemetryAt < 12000
+  );
 }
+
+// ---------------- WEATHER ----------------
 
 async function updateWeather() {
   if (!WEATHER_API_KEY) {
@@ -45,32 +56,49 @@ async function updateWeather() {
   }
 
   try {
-    const url = new URL("https://api.openweathermap.org/data/2.5/weather");
+    const url = new URL(
+      "https://api.openweathermap.org/data/2.5/weather"
+    );
+
     url.searchParams.set("q", WEATHER_CITY);
     url.searchParams.set("appid", WEATHER_API_KEY);
     url.searchParams.set("units", "metric");
 
     const response = await fetch(url);
-    if (!response.ok) throw new Error(`Weather API HTTP ${response.status}`);
+
+    if (!response.ok) {
+      throw new Error(`Weather API HTTP ${response.status}`);
+    }
 
     const data = await response.json();
-    const conditions = (data.weather || []).map(x => String(x.main || "").toLowerCase());
-    const hasRainField = Boolean(data.rain);
-    const rainyCondition = conditions.some(x =>
-      ["rain", "drizzle", "thunderstorm"].includes(x)
+
+    const conditions = (data.weather || []).map(item =>
+      String(item.main || "").toLowerCase()
+    );
+
+    const hasRainField =
+      Boolean(data.rain) || Boolean(data.snow);
+
+    const rainyCondition = conditions.some(condition =>
+      ["rain", "drizzle", "thunderstorm", "snow"].includes(condition)
     );
 
     state.weatherAvailable = true;
     state.rainDetected = hasRainField || rainyCondition;
-    state.weatherDescription = (data.weather && data.weather[0] && data.weather[0].description)
-      ? data.weather[0].description
-      : "Weather available";
+
+    state.weatherDescription =
+      data.weather?.[0]?.description || "Weather available";
+
     state.weatherCheckedAt = new Date().toISOString();
+
   } catch (error) {
     state.weatherAvailable = false;
-    state.rainDetected = true; // fail-safe: do not water when weather cannot be verified
-    state.weatherDescription = `Weather unavailable: ${error.message}`;
+    state.rainDetected = true;
+    state.weatherDescription =
+      `Weather unavailable: ${error.message}`;
+
     state.weatherCheckedAt = new Date().toISOString();
+
     console.error(state.weatherDescription);
   }
 }
@@ -78,12 +106,18 @@ async function updateWeather() {
 updateWeather();
 setInterval(updateWeather, WEATHER_REFRESH_MS);
 
-// Health endpoint
+// ---------------- HEALTH ----------------
+
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, service: "AgriSmart backend", deviceOnline: isDeviceOnline() });
+  res.json({
+    ok: true,
+    service: "AgriSmart backend",
+    deviceOnline: isDeviceOnline()
+  });
 });
 
-// Existing dashboard API: /status
+// ---------------- DASHBOARD STATUS ----------------
+
 app.get("/status", (_req, res) => {
   res.json({
     online: isDeviceOnline(),
@@ -99,23 +133,35 @@ app.get("/status", (_req, res) => {
   });
 });
 
-// Existing dashboard API: /moisture/1, /moisture/2, /moisture/3
+// ---------------- MOISTURE ----------------
+
 app.get("/moisture/:zone", (req, res) => {
   const zoneNumber = Number(req.params.zone);
+
   if (![1, 2, 3].includes(zoneNumber)) {
-    return res.status(400).json({ error: "Zone must be 1, 2, or 3" });
+    return res.status(400).json({
+      error: "Zone must be 1, 2, or 3"
+    });
+  }
+
+  if (!isDeviceOnline()) {
+    return res.status(503).json({
+      connected: false,
+      status: "DEVICE_OFFLINE"
+    });
   }
 
   const zone = state.zones[zoneNumber - 1];
-  if (!isDeviceOnline()) {
-    return res.status(503).json({ connected: false, status: "DEVICE_OFFLINE" });
-  }
 
   if (!zone.connected) {
-    return res.json({ connected: false, sensorConnected: false, status: "NO CONNECTION" });
+    return res.json({
+      connected: false,
+      sensorConnected: false,
+      status: "NO CONNECTION"
+    });
   }
 
-  return res.json({
+  res.json({
     connected: true,
     sensorConnected: true,
     percentage: zone.percentage,
@@ -125,33 +171,60 @@ app.get("/moisture/:zone", (req, res) => {
   });
 });
 
-// Existing dashboard API: /pump/on and /pump/off
-app.post("/pump/:state", (req, res) => {
-  const action = String(req.params.state).toLowerCase();
+// ---------------- MANUAL PUMP CONTROL ----------------
+
+app.post("/pump/:action", (req, res) => {
+  const action = String(req.params.action).toLowerCase();
+
   if (!["on", "off"].includes(action)) {
-    return res.status(400).json({ error: "Use /pump/on or /pump/off" });
+    return res.status(400).json({
+      error: "Use /pump/on or /pump/off"
+    });
   }
+
   if (!isDeviceOnline()) {
-    return res.status(503).json({ error: "ESP32 is offline" });
+    return res.status(503).json({
+      error: "ESP32 is offline"
+    });
   }
 
   state.mode = "manual";
   state.manualCommand = action;
-  res.json({ ok: true, mode: state.mode, commandQueued: action });
+
+  res.json({
+    ok: true,
+    mode: state.mode,
+    commandQueued: action
+  });
 });
 
-// Optional mode endpoints for future dashboard buttons or testing.
+// ---------------- OPERATING MODE ----------------
+
 app.post("/mode/:mode", (req, res) => {
   const mode = String(req.params.mode).toLowerCase();
+
   if (!["auto", "manual"].includes(mode)) {
-    return res.status(400).json({ error: "Mode must be auto or manual" });
+    return res.status(400).json({
+      error: "Mode must be auto or manual"
+    });
   }
+
   state.mode = mode;
-  state.manualCommand = mode === "auto" ? "off" : "";
-  res.json({ ok: true, mode: state.mode });
+
+  if (mode === "auto") {
+    state.manualCommand = "off";
+  } else {
+    state.manualCommand = "";
+  }
+
+  res.json({
+    ok: true,
+    mode: state.mode
+  });
 });
 
-// ESP32 polls this endpoint for pending commands and weather status.
+// ---------------- ESP32 COMMANDS ----------------
+
 app.get("/commands", (_req, res) => {
   const payload = {
     mode: state.mode,
@@ -159,43 +232,62 @@ app.get("/commands", (_req, res) => {
     weatherAvailable: state.weatherAvailable,
     rainDetected: state.rainDetected
   };
-  state.manualCommand = ""; // deliver each manual command once
+
+  // Deliver each command once.
+  state.manualCommand = "";
+
   res.json(payload);
 });
 
-// ESP32 sends readings here.
+// ---------------- ESP32 TELEMETRY ----------------
+
 app.post("/telemetry", (req, res) => {
   const body = req.body || {};
+
   if (!Array.isArray(body.zones) || body.zones.length !== 3) {
-    return res.status(400).json({ error: "Expected exactly three zone readings" });
+    return res.status(400).json({
+      error: "Expected exactly three zone readings"
+    });
   }
 
   state.lastTelemetryAt = Date.now();
   state.ip = String(body.ip || "--");
   state.uptime = Number(body.uptime || 0);
   state.pumpState = Boolean(body.pumpState);
-  state.mode = body.mode === "manual" ? "manual" : "auto";
 
-  state.zones = body.zones.map((z, index) => {
-    const connected = z.connected === true;
-    const percentage = Number(z.percentage);
+  // Do not overwrite state.mode here.
+  // The dashboard/backend is the source of operating-mode commands.
+
+  state.zones = body.zones.map((zone, index) => {
+    const connected = zone.connected === true;
+    const percentage = Number(zone.percentage);
+    const raw = Number(zone.raw);
+
     return {
       zone: index + 1,
       connected,
-      percentage: connected && Number.isFinite(percentage)
-        ? Math.max(0, Math.min(100, percentage))
-        : null,
-      raw: Number.isFinite(Number(z.raw)) ? Number(z.raw) : null,
-      threshold: Number(z.threshold || [45, 55, 60][index]),
-      relayOn: Boolean(z.relayOn)
+
+      percentage:
+        connected && Number.isFinite(percentage)
+          ? Math.max(0, Math.min(100, percentage))
+          : null,
+
+      raw: Number.isFinite(raw) ? raw : null,
+
+      threshold: Number(
+        zone.threshold || [45, 55, 60][index]
+      ),
+
+      relayOn: Boolean(zone.relayOn)
     };
   });
 
   res.json({ ok: true });
 });
 
+// ---------------- START SERVER ----------------
+
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`AgriSmart backend running at http://localhost:${PORT}`);
+  console.log(`AgriSmart backend running on port ${PORT}`);
   console.log(`Weather city: ${WEATHER_CITY}`);
-  console.log("Set ESP32 BACKEND_URL to this computer's LAN IP, not localhost.");
 });
