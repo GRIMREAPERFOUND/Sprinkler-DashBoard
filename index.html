@@ -383,25 +383,23 @@
 
   <script>
     // ==========================================
-    // CONFIGURATION - UPDATE THESE VALUES
+    // AGRISMART RENDER BACKEND CONFIGURATION
     // ==========================================
-    const ESP32_BASE_URL = 'https://untremolant-teasingly-chance.ngrok-free.dev'; // <-- REPLACE WITH YOUR NGROK URL
-    const LOCAL_URL = 'http://10.129.241.113'; // Your ESP32 local IP
-
-    let currentBaseUrl = ESP32_BASE_URL;
+    const BACKEND_URL = 'https://this-f-plant-has-too-much-work-dashboard.onrender.com';
+    let currentBaseUrl = BACKEND_URL;
     let isConnected = false;
+    let latestStatus = null;
+    let pollingTimer = null;
 
-    // Initialize
     document.addEventListener('DOMContentLoaded', () => {
       lucide.createIcons();
       updateGreeting();
       setupPumpButtons();
-      
-      document.getElementById('debug-url').textContent = ESP32_BASE_URL;
-      log(`Configured URL: ${ESP32_BASE_URL}`);
-      log(`Fallback URL: ${LOCAL_URL}`);
-      
-      setTimeout(testConnection, 1000);
+      document.getElementById('debug-url').textContent = BACKEND_URL;
+      log(`Backend configured: ${BACKEND_URL}`);
+      testConnection();
+      // Refresh backend status periodically.
+      pollingTimer = setInterval(testConnection, 7000);
     });
 
     function updateGreeting() {
@@ -415,7 +413,10 @@
     function log(message, type = 'info') {
       const logEl = document.getElementById('system-log');
       const time = new Date().toLocaleTimeString();
-      const colors = { info: 'text-blue-400', success: 'text-green-400', error: 'text-red-400', warn: 'text-yellow-400' };
+      const colors = {
+        info: 'text-blue-400', success: 'text-green-400',
+        error: 'text-red-400', warn: 'text-yellow-400'
+      };
       logEl.innerHTML += `<div class="${colors[type] || colors.info}">[${time}] ${message}</div>`;
       logEl.scrollTop = logEl.scrollHeight;
       console.log(`[${type.toUpperCase()}] ${message}`);
@@ -424,14 +425,24 @@
     function showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       const toast = document.createElement('div');
-      const colors = { success: 'bg-emerald-500', error: 'bg-red-500', info: 'bg-blue-500', warn: 'bg-yellow-500' };
-      const icons = { success: 'check-circle', error: 'x-circle', info: 'info', warn: 'alert-triangle' };
-      
-      toast.className = `toast ${colors[type]} text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 min-w-[250px]`;
-      toast.innerHTML = `<i data-lucide="${icons[type]}" class="w-5 h-5 flex-shrink-0"></i><span class="font-medium text-sm">${message}</span>`;
+      const colors = {
+        success: 'bg-emerald-500', error: 'bg-red-500',
+        info: 'bg-blue-500', warn: 'bg-yellow-500'
+      };
+      const icons = {
+        success: 'check-circle', error: 'x-circle',
+        info: 'info', warn: 'alert-triangle'
+      };
+      toast.className = `toast ${colors[type] || colors.info} text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 min-w-[250px]`;
+      const icon = document.createElement('i');
+      icon.setAttribute('data-lucide', icons[type] || icons.info);
+      icon.className = 'w-5 h-5 flex-shrink-0';
+      const span = document.createElement('span');
+      span.className = 'font-medium text-sm';
+      span.textContent = message;
+      toast.append(icon, span);
       container.appendChild(toast);
       lucide.createIcons();
-      
       setTimeout(() => {
         toast.style.opacity = '0';
         toast.style.transform = 'translateX(100%)';
@@ -441,30 +452,19 @@
     }
 
     function setupPumpButtons() {
-      const btnOn = document.getElementById('btn-pump-on');
-      const btnOff = document.getElementById('btn-pump-off');
-      
-      btnOn.addEventListener('click', (e) => {
-        e.preventDefault();
-        controlPump('on');
-      });
-      
-      btnOff.addEventListener('click', (e) => {
-        e.preventDefault();
-        controlPump('off');
-      });
-      
-      log('Pump buttons ready');
+      document.getElementById('btn-pump-on').addEventListener('click', () => controlPump('on'));
+      document.getElementById('btn-pump-off').addEventListener('click', () => controlPump('off'));
+      log('Pump dashboard controls initialized.');
     }
 
-    function setButtonLoading(btn, loading) {
-      if (loading) {
-        btn.classList.add('loading');
-        btn.disabled = true;
-      } else {
-        btn.classList.remove('loading');
-        btn.disabled = false;
-      }
+    function setButtonLoading(button, loading) {
+      button.classList.toggle('loading', loading);
+      button.disabled = loading;
+    }
+
+    function setPumpButtonsDisabled(disabled) {
+      document.getElementById('btn-pump-on').disabled = disabled;
+      document.getElementById('btn-pump-off').disabled = disabled;
     }
 
     function updateConnectionStatus(connected, errorMsg = '') {
@@ -473,110 +473,114 @@
       const indicator = document.getElementById('conn-indicator');
       const panel = document.getElementById('connection-panel');
       const errorEl = document.getElementById('connection-error');
-      
+
       if (connected) {
-        statusEl.textContent = 'Connected';
+        statusEl.textContent = 'Backend Online';
         statusEl.className = 'text-lg font-bold text-emerald-600';
         indicator.className = 'w-2 h-2 rounded-full bg-emerald-500';
         panel.classList.add('hidden');
       } else {
-        statusEl.textContent = 'Disconnected';
+        statusEl.textContent = 'Backend Offline';
         statusEl.className = 'text-lg font-bold text-red-600';
         indicator.className = 'w-2 h-2 rounded-full bg-red-500';
-        errorEl.textContent = errorMsg || 'Cannot connect to ESP32';
+        errorEl.textContent = errorMsg || 'Cannot connect to Render backend';
         panel.classList.remove('hidden');
+      }
+      // Do not enable pump commands unless backend reports the ESP32 online.
+      setPumpButtonsDisabled(!connected || !(latestStatus && latestStatus.online));
+    }
+
+    async function apiFetch(path, options = {}, timeoutMs = 12000) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(`${BACKEND_URL}${path}`, {
+          ...options,
+          mode: 'cors',
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+            ...(options.headers || {})
+          }
+        });
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 
-    // ==========================================
-    // API FUNCTIONS
-    // ==========================================
-
     async function testConnection() {
-      log(`Testing: ${currentBaseUrl}`);
-      updateConnectionStatus(false, 'Testing...');
-      
+      log(`Checking Render backend: ${BACKEND_URL}`);
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 8000);
-        
-        const response = await fetch(`${currentBaseUrl}/status`, {
-          method: 'GET',
-          mode: 'cors',
-          headers: { 'Accept': 'application/json' },
-          signal: controller.signal
-        });
-        
-        clearTimeout(timeoutId);
-        
-        if (response.ok) {
-          const data = await response.json();
-          log(`Connected! IP: ${data.ip}`, 'success');
-          showToast('Connected to ESP32', 'success');
-          
-          updateConnectionStatus(true);
-          document.getElementById('esp-ip').textContent = data.ip;
-          document.getElementById('uptime-display').textContent = formatUptime(data.uptime);
-          
-          if (data.pumpState !== undefined) {
-            updatePumpDisplay(data.pumpState);
-          }
+        const healthResponse = await apiFetch('/health');
+        if (!healthResponse.ok) throw new Error(`Health HTTP ${healthResponse.status}`);
+        const health = await healthResponse.json();
+
+        const statusResponse = await apiFetch('/status');
+        if (!statusResponse.ok) throw new Error(`Status HTTP ${statusResponse.status}`);
+        const data = await statusResponse.json();
+        latestStatus = data;
+
+        updateConnectionStatus(true);
+        document.getElementById('esp-ip').textContent = data.ip || '--';
+        document.getElementById('uptime-display').textContent = formatUptime(data.uptime || 0);
+
+        const pumpOn = Boolean(data.pumpState) ||
+          (Array.isArray(data.zones) && data.zones.some(zone => Boolean(zone.relayOn)));
+        updatePumpDisplay(pumpOn);
+
+        if (data.online) {
+          log('Render connected; ESP32 telemetry is online.', 'success');
         } else {
-          throw new Error(`HTTP ${response.status}`);
+          log('Render is reachable, but ESP32 telemetry is offline.', 'warn');
+          setPumpButtonsDisabled(true);
         }
+
+        if (Array.isArray(data.zones)) {
+          data.zones.forEach((zone, index) => {
+            const zoneId = Number(zone.zone || index + 1);
+            if (zoneId >= 1 && zoneId <= 3) updateZoneData(zoneId, zone);
+          });
+        }
+
+        // Render reachable and ESP32 online are separate statuses.
+        if (!health.ok) log('Backend health check returned an unexpected result.', 'warn');
       } catch (error) {
-        log(`Failed: ${error.message}`, 'error');
-        
-        if (currentBaseUrl === ESP32_BASE_URL && ESP32_BASE_URL !== LOCAL_URL) {
-          log('Trying local fallback...', 'warn');
-          currentBaseUrl = LOCAL_URL;
-          setTimeout(testConnection, 500);
-        } else {
-          updateConnectionStatus(false, error.message);
-          showToast('Connection failed', 'error');
-          currentBaseUrl = ESP32_BASE_URL;
-        }
+        latestStatus = null;
+        updateConnectionStatus(false, error.name === 'AbortError' ? 'Backend request timed out' : error.message);
+        setPumpButtonsDisabled(true);
+        log(`Backend connection failed: ${error.message}`, 'error');
       }
     }
 
     async function controlPump(state) {
+      if (!latestStatus || !latestStatus.online) {
+        showToast('ESP32 is offline. Pump command not sent.', 'error');
+        return;
+      }
+
       const btnOn = document.getElementById('btn-pump-on');
       const btnOff = document.getElementById('btn-pump-off');
-      
       setButtonLoading(btnOn, true);
       setButtonLoading(btnOff, true);
-      
-      log(`Sending pump ${state.toUpperCase()}...`);
-      
+      log(`Submitting pump ${state.toUpperCase()} command to Render...`);
+
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-        
-        const response = await fetch(`${currentBaseUrl}/pump/${state}`, {
-          method: 'POST',
-          mode: 'cors',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          signal: controller.signal
-        });
-        
-        clearTimeout(timeoutId);
-        
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        
-        const data = await response.json();
-        updatePumpDisplay(state === 'on');
-        showToast(`Pump ${state.toUpperCase()}`, 'success');
-        log(`Success: Pump ${state.toUpperCase()}`, 'success');
-        
+        const response = await apiFetch(`/pump/${state}`, { method: 'POST' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+
+        // A queued command is not proof the relay has changed state.
+        showToast(`Pump ${state.toUpperCase()} command queued; waiting for ESP32 confirmation.`, 'info');
+        log(`Command queued by backend. ESP32/relay confirmation is still pending.`, 'success');
+        setTimeout(testConnection, 1500);
       } catch (error) {
-        log(`Failed: ${error.message}`, 'error');
-        showToast(`Error: ${error.message}`, 'error');
-        if (error.name === 'TypeError' || error.name === 'AbortError') {
-          updateConnectionStatus(false, 'Network error');
-        }
+        showToast(`Command failed: ${error.message}`, 'error');
+        log(`Pump command failed: ${error.message}`, 'error');
       } finally {
         setButtonLoading(btnOn, false);
         setButtonLoading(btnOff, false);
+        setPumpButtonsDisabled(!(latestStatus && latestStatus.online));
       }
     }
 
@@ -586,42 +590,26 @@
       btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin inline"></i> Reading...';
       btn.disabled = true;
       lucide.createIcons();
-      
-      log(`Reading Zone ${zoneId}...`);
-      
+      log(`Reading Zone ${zoneId} from Render...`);
+
       try {
-        const response = await fetch(`${currentBaseUrl}/moisture/${zoneId}`, {
-          method: 'GET',
-          mode: 'cors',
-          headers: { 'Accept': 'application/json' }
-        });
-        
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        
+        const response = await apiFetch(`/moisture/${zoneId}`);
         const data = await response.json();
+        if (!response.ok) throw new Error(data.status || data.error || `HTTP ${response.status}`);
         updateZoneData(zoneId, data);
 
-        const sensorDisconnected =
-          data.connected === false ||
-          data.sensorConnected === false ||
-          data.status === 'disconnected' ||
-          data.status === 'DISCONNECTED' ||
-          data.status === 'NO CONNECTION';
-
-        if (sensorDisconnected) {
-          showToast(`Zone ${zoneId}: NO CONNECTION`, 'error');
+        if (data.connected === false || data.sensorConnected === false || data.status === 'NO CONNECTION') {
+          showToast(`Zone ${zoneId}: sensor has no connection`, 'error');
           log(`Zone ${zoneId}: sensor disconnected`, 'error');
         } else if (Number.isFinite(Number(data.percentage))) {
           showToast(`Zone ${zoneId}: ${data.percentage}%`, 'success');
           log(`Zone ${zoneId}: ${data.percentage}% (raw: ${data.raw})`, 'success');
         } else {
-          showToast(`Zone ${zoneId}: No sensor data`, 'warn');
-          log(`Zone ${zoneId}: no valid sensor data received`, 'warn');
+          showToast(`Zone ${zoneId}: no sensor data`, 'warn');
         }
-        
       } catch (error) {
-        log(`Zone ${zoneId} failed: ${error.message}`, 'error');
-        showToast('Sensor read failed', 'error');
+        log(`Zone ${zoneId} read failed: ${error.message}`, 'error');
+        showToast(`Zone ${zoneId}: ${error.message}`, 'error');
       } finally {
         btn.innerHTML = originalHTML;
         btn.disabled = false;
@@ -630,28 +618,14 @@
     }
 
     async function refreshAllData() {
-      if (!isConnected) {
-        testConnection();
-        return;
-      }
-      
-      log('Refreshing all zones...');
       const btn = document.getElementById('btn-refresh');
       btn.classList.add('animate-spin');
-      
       try {
-        for (let i = 1; i <= 3; i++) {
-          await readMoisture(i);
+        await testConnection();
+        if (latestStatus && Array.isArray(latestStatus.zones)) {
+          latestStatus.zones.forEach((zone, index) => updateZoneData(Number(zone.zone || index + 1), zone));
         }
-        
-        const response = await fetch(`${currentBaseUrl}/status`, {
-          method: 'GET',
-          mode: 'cors'
-        });
-        const data = await response.json();
-        if (data.pumpState !== undefined) updatePumpDisplay(data.pumpState);
-        
-        log('Refresh complete', 'success');
+        log('Dashboard refresh completed.', 'success');
       } catch (error) {
         log(`Refresh failed: ${error.message}`, 'error');
       } finally {
@@ -660,6 +634,7 @@
     }
 
     function updateZoneData(zoneId, data) {
+      if (![1, 2, 3].includes(Number(zoneId))) return;
       const moistureEl = document.getElementById(`zone${zoneId}-moisture`);
       const barEl = document.getElementById(`zone${zoneId}-bar`);
       const statusText = document.getElementById(`zone${zoneId}-status-text`);
@@ -669,14 +644,8 @@
       const tempEl = document.getElementById(`zone${zoneId}-temp`);
       const humidityEl = document.getElementById(`zone${zoneId}-humidity`);
 
-      // Only show NO CONNECTION when the ESP32/backend explicitly reports
-      // that this individual soil-moisture sensor is disconnected.
-      const disconnected =
-        data.connected === false ||
-        data.sensorConnected === false ||
-        data.status === 'disconnected' ||
-        data.status === 'DISCONNECTED' ||
-        data.status === 'NO CONNECTION';
+      const disconnected = data.connected === false || data.sensorConnected === false ||
+        data.status === 'disconnected' || data.status === 'DISCONNECTED' || data.status === 'NO CONNECTION';
 
       if (disconnected) {
         moistureEl.textContent = '--%';
@@ -686,67 +655,47 @@
         statusText.textContent = 'NO CONNECTION';
         statusDot.className = 'w-3 h-3 rounded-full bg-red-500';
         rawEl.textContent = '--';
-        tempEl.textContent = '--°C';
-        humidityEl.textContent = '--%';
         updatedEl.textContent = new Date().toLocaleTimeString();
-        log(`Zone ${zoneId}: Soil moisture sensor has no connection`, 'error');
         return;
       }
 
-      // Do not display an invalid or missing moisture value as a valid reading.
       const percentage = Number(data.percentage);
-      if (data.percentage === undefined || data.percentage === null ||
-          data.percentage === '' || !Number.isFinite(percentage)) {
+      if (data.percentage === undefined || data.percentage === null || data.percentage === '' || !Number.isFinite(percentage)) {
         statusText.className = 'text-xs px-2 py-1 rounded-full font-semibold bg-yellow-100 text-yellow-700';
         statusText.textContent = 'NO DATA';
         statusDot.className = 'w-3 h-3 rounded-full bg-yellow-500';
         moistureEl.textContent = '--%';
-        moistureEl.className = 'text-lg font-bold text-slate-600';
         barEl.style.width = '0%';
         updatedEl.textContent = new Date().toLocaleTimeString();
         return;
       }
 
       const safePercentage = Math.max(0, Math.min(100, percentage));
-      moistureEl.textContent = safePercentage + '%';
-      barEl.style.width = safePercentage + '%';
-
+      moistureEl.textContent = `${safePercentage}%`;
+      barEl.style.width = `${safePercentage}%`;
       let status, colorClass, dotColor;
       if (safePercentage < 30) {
-        status = 'Dry';
-        colorClass = 'bg-orange-100 text-orange-700';
-        dotColor = 'bg-orange-500';
+        status = 'Dry'; colorClass = 'bg-orange-100 text-orange-700'; dotColor = 'bg-orange-500';
         moistureEl.className = 'text-lg font-bold text-orange-600';
       } else if (safePercentage > 70) {
-        status = 'Wet';
-        colorClass = 'bg-blue-100 text-blue-700';
-        dotColor = 'bg-blue-500';
+        status = 'Wet'; colorClass = 'bg-blue-100 text-blue-700'; dotColor = 'bg-blue-500';
         moistureEl.className = 'text-lg font-bold text-blue-600';
       } else {
-        status = 'Good';
-        colorClass = 'bg-emerald-100 text-emerald-700';
-        dotColor = 'bg-emerald-500';
+        status = 'Good'; colorClass = 'bg-emerald-100 text-emerald-700'; dotColor = 'bg-emerald-500';
         moistureEl.className = 'text-lg font-bold text-emerald-600';
       }
-
       statusText.className = `text-xs px-2 py-1 rounded-full font-semibold ${colorClass}`;
       statusText.textContent = status;
       statusDot.className = `w-3 h-3 rounded-full ${dotColor}`;
-
       if (data.raw !== undefined && data.raw !== null) rawEl.textContent = data.raw;
-      if (data.temperature !== undefined && data.temperature !== null) {
-        tempEl.textContent = data.temperature + '°C';
-      }
-      if (data.humidity !== undefined && data.humidity !== null) {
-        humidityEl.textContent = data.humidity + '%';
-      }
+      if (data.temperature !== undefined && data.temperature !== null) tempEl.textContent = `${data.temperature}°C`;
+      if (data.humidity !== undefined && data.humidity !== null) humidityEl.textContent = `${data.humidity}%`;
       updatedEl.textContent = new Date().toLocaleTimeString();
     }
 
     function updatePumpDisplay(isOn) {
       const statusEl = document.getElementById('pump-status');
       const stateDisplay = document.getElementById('pump-state-display');
-      
       if (isOn) {
         statusEl.textContent = 'Running';
         statusEl.className = 'text-sm font-bold text-emerald-600';
@@ -766,7 +715,7 @@
       return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
     }
 
-    // Expose functions globally
+    // Functions used by existing HTML buttons.
     window.testConnection = testConnection;
     window.readMoisture = readMoisture;
     window.refreshAllData = refreshAllData;
