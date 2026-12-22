@@ -1,903 +1,728 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AgriSmart Device</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://unpkg.com/lucide@latest"></script>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgriSmart Dashboard</title>
 
-body {
-  font-family: Inter, sans-serif;
-  background: linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 50%,#ecfeff 100%);
-  min-height:100vh;
-}
-.glass-panel {
-  background:rgba(255,255,255,.7);
-  backdrop-filter:blur(12px);
-  border:1px solid rgba(255,255,255,.5);
-}
-.zone-card {
-  transition:all .3s ease;
-  border:1px solid rgba(226,232,240,.8);
-}
-.zone-card:hover {
-  transform:translateY(-4px);
-  box-shadow:0 20px 40px -10px rgba(0,0,0,.1);
-}
-.moisture-bar {
-  background:linear-gradient(90deg,#3b82f6 0%,#06b6d4 50%,#10b981 100%);
-  transition:width .4s ease;
-}
-.relay-btn {transition:all .3s ease;cursor:pointer}
-.relay-btn:disabled,.mode-btn:disabled {opacity:.5;cursor:not-allowed}
-.relay-on {background:linear-gradient(135deg,#10b981,#059669)}
-.relay-off {background:linear-gradient(135deg,#ef4444,#dc2626)}
-.relay-btn.loading {color:transparent;position:relative}
-.relay-btn.loading::after {
-  content:'';
-  position:absolute;
-  width:20px;height:20px;
-  top:50%;left:50%;
-  margin:-10px 0 0 -10px;
-  border:2px solid white;
-  border-radius:50%;
-  border-top-color:transparent;
-  animation:spin .8s linear infinite;
-}
-.toast {animation:slideIn .3s ease-out}
-@keyframes spin {to{transform:rotate(360deg)}}
-@keyframes slideIn {
-  from{transform:translateX(100%);opacity:0}
-  to{transform:translateX(0);opacity:1}
-}
-</style>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    body {
+      background: #f3f6f4;
+      font-family: Arial, sans-serif;
+    }
+
+    .panel {
+      background: white;
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 3px 15px rgba(0,0,0,.05);
+    }
+
+    .control-btn {
+      padding: 15px;
+      border-radius: 12px;
+      font-weight: bold;
+      color: white;
+      transition: .2s;
+    }
+
+    .control-btn:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+
+    .on-btn {
+      background: #16a34a;
+    }
+
+    .off-btn {
+      background: #dc2626;
+    }
+
+    .mode-btn {
+      padding: 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 10px;
+      font-weight: bold;
+    }
+
+    .mode-active {
+      background: #166534;
+      color: white;
+      border-color: #166534;
+    }
+
+    .progress {
+      height: 9px;
+      background: #e5e7eb;
+      border-radius: 20px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: #16a34a;
+      transition: width .3s;
+    }
+
+    .sensor-value {
+      font-size: 32px;
+      font-weight: 800;
+    }
+  </style>
 </head>
 
-<body class="text-slate-800">
+<body class="text-gray-800">
 
-<div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2"></div>
-
-<div class="min-h-screen p-4 md:p-6">
-<div class="max-w-6xl mx-auto">
-
-<!-- HEADER -->
-<div class="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-  <div class="flex items-center gap-4">
-    <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg">
-      <i data-lucide="droplets" class="w-7 h-7 text-white"></i>
-    </div>
+<header class="bg-green-800 text-white p-5 shadow">
+  <div class="max-w-6xl mx-auto flex justify-between items-center">
     <div>
-      <p class="text-sm text-slate-500 flex items-center gap-2">
-        <i data-lucide="cloud" class="w-4 h-4"></i>
-        <span id="greeting">Good Evening</span>
-      </p>
-      <h1 class="text-3xl font-bold bg-gradient-to-r from-slate-800 to-slate-600 bg-clip-text text-transparent">
-        Sprinkler Control
-      </h1>
+      <h1 class="text-2xl font-bold">AgriSmart</h1>
+      <p class="text-sm text-green-100">Smart Irrigation Controller</p>
+    </div>
+
+    <div class="text-right">
+      <div id="connection" class="text-sm font-semibold">
+        Connecting...
+      </div>
+      <div id="last-update" class="text-xs text-green-100">
+        Waiting for data
+      </div>
     </div>
   </div>
+</header>
+
+<main class="max-w-6xl mx-auto p-4 space-y-5">
+
+  <!-- CONNECTION -->
+
+  <section class="panel">
+    <div class="flex justify-between items-center">
+      <div>
+        <h2 class="font-bold text-lg">Device Connection</h2>
+        <p id="device-ip" class="text-sm text-gray-500">
+          ESP32 IP: --
+        </p>
+      </div>
+
+      <span id="connection-badge"
+        class="bg-gray-100 text-gray-600 px-3 py-2 rounded-full text-sm">
+        Checking
+      </span>
+    </div>
+
+    <p id="connection-message"
+      class="text-sm text-gray-500 mt-3">
+      Checking backend and ESP32 connection...
+    </p>
+  </section>
 
   <!-- RELAY CONTROL -->
-  <div class="glass-panel rounded-2xl p-4 flex flex-wrap items-center gap-4">
-    <div class="flex items-center gap-3">
-      <div class="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-        <i data-lucide="power" class="w-5 h-5 text-blue-600"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500 font-medium">Main Relay</p>
-        <p class="text-sm font-bold" id="relay-status">Standby</p>
-      </div>
-    </div>
-    <div class="h-8 w-px bg-slate-200"></div>
-    <div class="flex gap-3">
-      <button id="btn-relay-on" class="relay-btn relay-on text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
-        <i data-lucide="zap" class="w-4 h-4"></i> Relay ON
-      </button>
-      <button id="btn-relay-off" class="relay-btn relay-off text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
-        <i data-lucide="power-off" class="w-4 h-4"></i> Relay OFF
-      </button>
-    </div>
-  </div>
-</div>
 
-<!-- OPERATING MODE -->
-<div class="glass-panel rounded-2xl p-5 mb-8">
-  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-    <div>
-      <h2 class="text-lg font-bold flex items-center gap-2">
-        <i data-lucide="settings" class="w-5 h-5 text-cyan-600"></i>
-        Operating Mode
-      </h2>
-      <p class="text-sm text-slate-500 mt-1">Select automatic operation or manual relay control.</p>
-      <p class="text-sm font-semibold mt-2">
-        Current Mode: <span id="mode-status" class="text-slate-500">Checking...</span>
+  <section class="panel">
+    <div class="flex justify-between items-center mb-4">
+      <div>
+        <h2 class="text-xl font-bold">Main Relay Control</h2>
+        <p class="text-sm text-gray-500">
+          Remote relay control through the internet
+        </p>
+      </div>
+
+      <span id="relay-status"
+        class="px-3 py-2 rounded-full text-sm font-bold bg-gray-100">
+        OFFLINE
+      </span>
+    </div>
+
+    <div class="grid grid-cols-2 gap-3">
+      <button id="btn-relay-on"
+        class="control-btn on-btn">
+        <i data-lucide="power" class="inline mr-1"></i>
+        Relay ON
+      </button>
+
+      <button id="btn-relay-off"
+        class="control-btn off-btn">
+        <i data-lucide="power-off" class="inline mr-1"></i>
+        Relay OFF
+      </button>
+    </div>
+
+    <p id="relay-message" class="text-sm text-gray-500 mt-3">
+      Waiting for device...
+    </p>
+  </section>
+
+  <!-- OPERATING MODE -->
+
+  <section class="panel">
+    <h2 class="text-xl font-bold">Operating Mode</h2>
+    <p class="text-sm text-gray-500 mb-4">
+      Choose automatic soil-based watering or manual relay control.
+    </p>
+
+    <div class="grid grid-cols-2 gap-3">
+      <button id="btn-auto" class="mode-btn">
+        <i data-lucide="sprout" class="inline mr-1"></i>
+        AUTO
+      </button>
+
+      <button id="btn-manual" class="mode-btn">
+        <i data-lucide="hand" class="inline mr-1"></i>
+        MANUAL
+      </button>
+    </div>
+
+    <p id="mode-description" class="text-sm text-gray-500 mt-3">
+      Waiting for mode information...
+    </p>
+  </section>
+
+  <!-- TIMER AND COOLDOWN -->
+
+  <section class="grid md:grid-cols-2 gap-4">
+
+    <div class="panel">
+      <div class="flex items-center gap-2 mb-3">
+        <i data-lucide="timer" class="text-green-700"></i>
+        <h2 class="font-bold text-lg">Watering Timer</h2>
+      </div>
+
+      <div id="timer-state"
+        class="text-xl font-bold">
+        IDLE
+      </div>
+
+      <div id="timer-value"
+        class="text-3xl font-extrabold mt-2">
+        00:00
+      </div>
+
+      <p class="text-sm text-gray-500 mt-2">
+        Automatic watering duration: 2 minutes
       </p>
     </div>
-    <div class="flex flex-wrap gap-3">
-      <button id="btn-auto-mode" class="mode-btn bg-gradient-to-r from-emerald-500 to-green-600 text-white px-5 py-3 rounded-xl font-semibold text-sm">
-        <i data-lucide="calendar-clock" class="w-4 h-4 inline mr-1"></i>
-        Automatic ON
+
+    <div class="panel">
+      <div class="flex items-center gap-2 mb-3">
+        <i data-lucide="clock" class="text-green-700"></i>
+        <h2 class="font-bold text-lg">Cooldown</h2>
+      </div>
+
+      <div id="cooldown-state"
+        class="text-xl font-bold">
+        INACTIVE
+      </div>
+
+      <div id="cooldown-value"
+        class="text-3xl font-extrabold mt-2">
+        00:00:00
+      </div>
+
+      <p class="text-sm text-gray-500 mt-2">
+        Automatic watering cooldown: 23 hours 58 minutes
+      </p>
+    </div>
+
+  </section>
+
+  <!-- SOIL SENSORS -->
+
+  <section>
+    <div class="mb-3">
+      <h2 class="text-xl font-bold">Soil Moisture Monitoring</h2>
+      <p class="text-sm text-gray-500">
+        Live readings from all three sensors
+      </p>
+    </div>
+
+    <div class="grid md:grid-cols-3 gap-4">
+
+      <div class="panel">
+        <div class="flex justify-between">
+          <h3 class="font-bold">Zone 1</h3>
+          <span id="sensor-status-1"
+            class="text-xs text-gray-500">--</span>
+        </div>
+
+        <div id="moisture-1" class="sensor-value mt-3">
+          --%
+        </div>
+
+        <div class="progress mt-3">
+          <div id="progress-1" class="progress-fill"
+            style="width:0%"></div>
+        </div>
+
+        <div class="text-sm text-gray-500 mt-4 space-y-1">
+          <p>Raw reading: <span id="raw-1">--</span></p>
+          <p>Threshold: 45%</p>
+          <p id="need-1">Status: --</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="flex justify-between">
+          <h3 class="font-bold">Zone 2</h3>
+          <span id="sensor-status-2"
+            class="text-xs text-gray-500">--</span>
+        </div>
+
+        <div id="moisture-2" class="sensor-value mt-3">
+          --%
+        </div>
+
+        <div class="progress mt-3">
+          <div id="progress-2" class="progress-fill"
+            style="width:0%"></div>
+        </div>
+
+        <div class="text-sm text-gray-500 mt-4 space-y-1">
+          <p>Raw reading: <span id="raw-2">--</span></p>
+          <p>Threshold: 55%</p>
+          <p id="need-2">Status: --</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="flex justify-between">
+          <h3 class="font-bold">Zone 3</h3>
+          <span id="sensor-status-3"
+            class="text-xs text-gray-500">--</span>
+        </div>
+
+        <div id="moisture-3" class="sensor-value mt-3">
+          --%
+        </div>
+
+        <div class="progress mt-3">
+          <div id="progress-3" class="progress-fill"
+            style="width:0%"></div>
+        </div>
+
+        <div class="text-sm text-gray-500 mt-4 space-y-1">
+          <p>Raw reading: <span id="raw-3">--</span></p>
+          <p>Threshold: 60%</p>
+          <p id="need-3">Status: --</p>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- SYSTEM INFORMATION -->
+
+  <section class="panel">
+    <h2 class="font-bold text-lg mb-3">System Information</h2>
+
+    <div class="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+      <div>
+        <p class="text-gray-500">ESP32 IP</p>
+        <p id="info-ip" class="font-bold">--</p>
+      </div>
+
+      <div>
+        <p class="text-gray-500">Uptime</p>
+        <p id="info-uptime" class="font-bold">--</p>
+      </div>
+
+      <div>
+        <p class="text-gray-500">Relay State</p>
+        <p id="info-relay" class="font-bold">--</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACTIVITY LOG -->
+
+  <section class="panel">
+    <div class="flex justify-between items-center mb-3">
+      <h2 class="font-bold text-lg">Activity Log</h2>
+
+      <button id="clear-log"
+        class="text-sm text-red-600">
+        Clear
       </button>
-      <button id="btn-manual-mode" class="mode-btn bg-gradient-to-r from-slate-500 to-slate-700 text-white px-5 py-3 rounded-xl font-semibold text-sm">
-        <i data-lucide="hand" class="w-4 h-4 inline mr-1"></i>
-        Automatic OFF
-      </button>
     </div>
-  </div>
-  <p class="text-xs text-slate-500 mt-3">
-    Automatic OFF switches to manual mode. Use the relay buttons for manual operation.
-  </p>
-</div>
 
-<!-- CONNECTION ERROR -->
-<div id="connection-panel" class="mb-4 hidden">
-  <div class="glass-panel rounded-xl p-4 border-l-4 border-yellow-500 flex items-center gap-4">
-    <i data-lucide="alert-triangle" class="w-6 h-6 text-yellow-600"></i>
-    <div class="flex-1">
-      <p class="font-semibold">Connection Error</p>
-      <p class="text-sm text-slate-500" id="connection-error">Cannot connect to backend</p>
+    <div id="activity-log"
+      class="text-sm space-y-2 max-h-48 overflow-y-auto">
+      <p class="text-gray-400">Dashboard initialized.</p>
     </div>
-    <button onclick="refreshAllData()" class="bg-blue-500 text-white px-4 py-2 rounded-lg text-sm">Retry</button>
-  </div>
-</div>
+  </section>
 
-<!-- STATS -->
-<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-8">
+</main>
 
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-cyan-50 flex items-center justify-center">
-        <i data-lucide="activity" class="w-6 h-6 text-cyan-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">Connection</p>
-        <p class="text-sm font-bold" id="conn-status">Checking...</p>
-        <span id="conn-indicator" class="inline-block w-2 h-2 rounded-full bg-yellow-400"></span>
-      </div>
-    </div>
-  </div>
-
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-orange-50 flex items-center justify-center">
-        <i data-lucide="zap" class="w-6 h-6 text-orange-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">Relay State</p>
-        <p class="text-2xl font-bold" id="relay-state-display">OFF</p>
-      </div>
-    </div>
-  </div>
-
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center">
-        <i data-lucide="timer" class="w-6 h-6 text-amber-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">Watering Timer</p>
-        <p class="text-lg font-bold" id="timer-display">--:--</p>
-        <p class="text-xs text-slate-500" id="timer-status">Waiting for data</p>
-      </div>
-    </div>
-  </div>
-
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center">
-        <i data-lucide="cloud-sun" class="w-6 h-6 text-sky-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">Weather</p>
-        <p class="text-lg font-bold" id="weather-status">Checking...</p>
-        <p class="text-xs text-slate-500" id="weather-description">Waiting for data</p>
-      </div>
-    </div>
-  </div>
-
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-emerald-50 flex items-center justify-center">
-        <i data-lucide="clock" class="w-6 h-6 text-emerald-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">Uptime</p>
-        <p class="text-lg font-bold" id="uptime-display">--</p>
-      </div>
-    </div>
-  </div>
-
-  <div class="glass-panel rounded-2xl p-5">
-    <div class="flex items-center gap-3">
-      <div class="w-12 h-12 rounded-xl bg-violet-50 flex items-center justify-center">
-        <i data-lucide="wifi" class="w-6 h-6 text-violet-500"></i>
-      </div>
-      <div>
-        <p class="text-xs text-slate-500">ESP32 IP</p>
-        <p class="text-sm font-bold break-all" id="esp-ip">--</p>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ZONES -->
-<div class="mb-6 flex items-center justify-between">
-  <h2 class="text-xl font-bold flex items-center gap-2">
-    <i data-lucide="map-pin" class="w-5 h-5 text-cyan-500"></i>
-    Your Zones
-  </h2>
-  <button onclick="refreshAllData()" id="btn-refresh" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-sm font-semibold flex items-center gap-2">
-    <i data-lucide="refresh-cw" class="w-4 h-4"></i> Refresh All
-  </button>
-</div>
-
-<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6" id="zones-container">
-
-  <div class="zone-card glass-panel rounded-2xl p-6 relative overflow-hidden" data-zone-id="1">
-    <div class="flex items-start justify-between mb-5">
-      <div class="flex items-center gap-3">
-        <div class="w-14 h-14 rounded-2xl bg-emerald-100 flex items-center justify-center text-2xl">🌸</div>
-        <div><h3 class="font-bold text-lg">Front Garden</h3><p class="text-sm text-slate-500">Zone 1 • Flowers</p></div>
-      </div>
-      <div id="zone1-status" class="w-3 h-3 rounded-full bg-slate-300"></div>
-    </div>
-    <div class="mb-5">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-medium text-slate-600">Soil Moisture</span>
-        <div class="flex items-center gap-2">
-          <span id="zone1-moisture" class="text-lg font-bold">--%</span>
-          <span id="zone1-status-text" class="text-xs px-2 py-1 bg-slate-100 rounded-full">Offline</span>
-        </div>
-      </div>
-      <div class="h-3 bg-slate-200 rounded-full overflow-hidden"><div id="zone1-bar" class="moisture-bar h-full" style="width:0%"></div></div>
-      <p class="text-xs text-slate-400 mt-2">Last updated: <span id="zone1-updated">Never</span></p>
-    </div>
-    <div class="grid grid-cols-3 gap-3 mb-5">
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Raw Value</p><p id="zone1-raw" class="font-bold">--</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Temp</p><p id="zone1-temp" class="font-bold">--°C</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Humidity</p><p id="zone1-humidity" class="font-bold">--%</p></div>
-    </div>
-    <button onclick="readMoisture(1)" class="w-full bg-gradient-to-r from-cyan-500 to-blue-500 text-white py-2.5 rounded-xl text-sm font-semibold">Read Sensor</button>
-  </div>
-
-  <div class="zone-card glass-panel rounded-2xl p-6 relative overflow-hidden" data-zone-id="2">
-    <div class="flex items-start justify-between mb-5">
-      <div class="flex items-center gap-3">
-        <div class="w-14 h-14 rounded-2xl bg-emerald-100 flex items-center justify-center text-2xl">🌱</div>
-        <div><h3 class="font-bold text-lg">Backyard Lawn</h3><p class="text-sm text-slate-500">Zone 2 • Grass</p></div>
-      </div>
-      <div id="zone2-status" class="w-3 h-3 rounded-full bg-slate-300"></div>
-    </div>
-    <div class="mb-5">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-medium text-slate-600">Soil Moisture</span>
-        <div class="flex items-center gap-2">
-          <span id="zone2-moisture" class="text-lg font-bold">--%</span>
-          <span id="zone2-status-text" class="text-xs px-2 py-1 bg-slate-100 rounded-full">Offline</span>
-        </div>
-      </div>
-      <div class="h-3 bg-slate-200 rounded-full overflow-hidden"><div id="zone2-bar" class="moisture-bar h-full" style="width:0%"></div></div>
-      <p class="text-xs text-slate-400 mt-2">Last updated: <span id="zone2-updated">Never</span></p>
-    </div>
-    <div class="grid grid-cols-3 gap-3 mb-5">
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Raw Value</p><p id="zone2-raw" class="font-bold">--</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Temp</p><p id="zone2-temp" class="font-bold">--°C</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Humidity</p><p id="zone2-humidity" class="font-bold">--%</p></div>
-    </div>
-    <button onclick="readMoisture(2)" class="w-full bg-gradient-to-r from-cyan-500 to-blue-500 text-white py-2.5 rounded-xl text-sm font-semibold">Read Sensor</button>
-  </div>
-
-  <div class="zone-card glass-panel rounded-2xl p-6 relative overflow-hidden" data-zone-id="3">
-    <div class="flex items-start justify-between mb-5">
-      <div class="flex items-center gap-3">
-        <div class="w-14 h-14 rounded-2xl bg-emerald-100 flex items-center justify-center text-2xl">🥬</div>
-        <div><h3 class="font-bold text-lg">Vegetable Patch</h3><p class="text-sm text-slate-500">Zone 3 • Vegetables</p></div>
-      </div>
-      <div id="zone3-status" class="w-3 h-3 rounded-full bg-slate-300"></div>
-    </div>
-    <div class="mb-5">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-medium text-slate-600">Soil Moisture</span>
-        <div class="flex items-center gap-2">
-          <span id="zone3-moisture" class="text-lg font-bold">--%</span>
-          <span id="zone3-status-text" class="text-xs px-2 py-1 bg-slate-100 rounded-full">Offline</span>
-        </div>
-      </div>
-      <div class="h-3 bg-slate-200 rounded-full overflow-hidden"><div id="zone3-bar" class="moisture-bar h-full" style="width:0%"></div></div>
-      <p class="text-xs text-slate-400 mt-2">Last updated: <span id="zone3-updated">Never</span></p>
-    </div>
-    <div class="grid grid-cols-3 gap-3 mb-5">
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Raw Value</p><p id="zone3-raw" class="font-bold">--</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Temp</p><p id="zone3-temp" class="font-bold">--°C</p></div>
-      <div class="bg-slate-50 rounded-xl p-3 text-center"><p class="text-xs text-slate-500">Humidity</p><p id="zone3-humidity" class="font-bold">--%</p></div>
-    </div>
-    <button onclick="readMoisture(3)" class="w-full bg-gradient-to-r from-cyan-500 to-blue-500 text-white py-2.5 rounded-xl text-sm font-semibold">Read Sensor</button>
-  </div>
-</div>
-
-<!-- DEBUG CONSOLE -->
-<div class="mt-8 glass-panel rounded-2xl p-5">
-  <div class="flex items-center justify-between mb-3">
-    <h3 class="font-bold flex items-center gap-2"><i data-lucide="terminal" class="w-5 h-5"></i>Debug Console</h3>
-    <div class="flex gap-2"><span class="text-xs text-slate-400">URL:</span><code id="debug-url" class="text-xs bg-slate-100 px-2 py-1 rounded text-blue-600">Not set</code></div>
-  </div>
-  <div id="system-log" class="bg-slate-900 rounded-xl p-4 h-32 overflow-y-auto font-mono text-xs">
-    <div class="text-slate-500">System initialized.</div>
-  </div>
-</div>
-
-</div>
-</div>
+<footer class="text-center text-xs text-gray-500 p-6">
+  AgriSmart Remote Monitoring and Control System
+</footer>
 
 <script>
-const BACKEND_URL =
-  'https://this-f-plant-has-too-much-work-dashboard.onrender.com';
+  // ========================================
+  // BACKEND CONFIGURATION
+  // ========================================
 
-let latestStatus = null;
-let requestInProgress = false;
-let timerRemaining = 0;
-let timerState = 'IDLE';
+  const API =
+    "https://this-f-plant-has-too-much-work-dashboard.onrender.com";
 
-document.addEventListener('DOMContentLoaded', () => {
-  lucide.createIcons();
-  updateGreeting();
+  const REFRESH_INTERVAL = 3000;
 
-  document.getElementById('debug-url').textContent = BACKEND_URL;
+  let deviceOnline = false;
+  let currentMode = "manual";
+  let currentRelayState = false;
 
-  document.getElementById('btn-relay-on')
-    .addEventListener('click', () => controlRelay('on'));
+  const thresholds = [45, 55, 60];
 
-  document.getElementById('btn-relay-off')
-    .addEventListener('click', () => controlRelay('off'));
+  // ========================================
+  // HELPERS
+  // ========================================
 
-  document.getElementById('btn-auto-mode')
-    .addEventListener('click', () => setOperatingMode('auto'));
+  function log(message) {
+    const container = document.getElementById("activity-log");
 
-  document.getElementById('btn-manual-mode')
-    .addEventListener('click', () => setOperatingMode('manual'));
+    const item = document.createElement("p");
 
-  setInterval(() => {
-    if (timerRemaining > 0) {
-      timerRemaining = Math.max(0, timerRemaining - 1000);
-      renderTimer();
+    item.className = "border-b border-gray-100 pb-2";
+
+    item.textContent =
+      new Date().toLocaleTimeString() + " - " + message;
+
+    container.prepend(item);
+  }
+
+  function formatDuration(ms, includeSeconds = true) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+
+    if (days > 0) {
+      return `${days}d ${String(hours).padStart(2, "0")}:` +
+        `${String(minutes).padStart(2, "0")}`;
     }
-  }, 1000);
 
-  log('AgriSmart dashboard initialized.');
-  refreshAllData();
-  setInterval(refreshAllData, 5000);
-});
+    if (!includeSeconds) {
+      return `${String(hours).padStart(2, "0")}:` +
+        `${String(minutes).padStart(2, "0")}`;
+    }
 
-function updateGreeting() {
-  const hour = new Date().getHours();
-  document.getElementById('greeting').textContent =
-    hour < 12 ? 'Good Morning' :
-    hour < 17 ? 'Good Afternoon' : 'Good Evening';
-}
+    return `${String(hours).padStart(2, "0")}:` +
+      `${String(minutes).padStart(2, "0")}:` +
+      `${String(seconds).padStart(2, "0")}`;
+  }
 
-function log(message, type = 'info') {
-  const el = document.getElementById('system-log');
-
-  const colors = {
-    info: 'text-blue-400',
-    success: 'text-green-400',
-    error: 'text-red-400',
-    warn: 'text-yellow-400'
-  };
-
-  const entry = document.createElement('div');
-  entry.className = colors[type] || colors.info;
-  entry.textContent =
-    `[${new Date().toLocaleTimeString()}] ${message}`;
-
-  el.appendChild(entry);
-  el.scrollTop = el.scrollHeight;
-}
-
-function showToast(message, type = 'info') {
-  const colors = {
-    success: 'bg-emerald-500',
-    error: 'bg-red-500',
-    info: 'bg-blue-500',
-    warn: 'bg-yellow-500'
-  };
-
-  const toast = document.createElement('div');
-
-  toast.className =
-    `toast ${colors[type] || colors.info} text-white px-4 py-3 rounded-xl shadow-lg min-w-[250px] text-sm font-medium`;
-
-  toast.textContent = message;
-
-  document.getElementById('toast-container').appendChild(toast);
-
-  setTimeout(() => toast.remove(), 4000);
-}
-
-async function apiFetch(path, options = {}, timeoutMs = 12000) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    return await fetch(`${BACKEND_URL}${path}`, {
+  async function apiFetch(path, options = {}) {
+    const response = await fetch(API + path, {
       ...options,
-      mode: 'cors',
-      signal: controller.signal,
       headers: {
-        Accept: 'application/json',
-        ...(options.body ? {'Content-Type': 'application/json'} : {}),
+        "Content-Type": "application/json",
         ...(options.headers || {})
       }
     });
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function setControlsDisabled(disabled) {
-  document.getElementById('btn-relay-on').disabled = disabled;
-  document.getElementById('btn-relay-off').disabled = disabled;
-  document.getElementById('btn-auto-mode').disabled = disabled;
-  document.getElementById('btn-manual-mode').disabled = disabled;
-}
-
-async function refreshAllData() {
-  if (requestInProgress) return;
-
-  requestInProgress = true;
-
-  try {
-    const response = await apiFetch('/status');
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
 
     const data = await response.json();
-    latestStatus = data;
 
-    updateConnectionStatus(true, data.online);
-    updateModeDisplay(data.mode);
-    updateRelayDisplay(data.relayState === true);
-    updateTimerDisplay(data);
-    updateWeatherDisplay(data);
+    if (!response.ok) {
+      throw new Error(data.error || "Request failed");
+    }
 
-    document.getElementById('esp-ip').textContent = data.ip || '--';
+    return data;
+  }
 
-    document.getElementById('uptime-display').textContent =
-      formatUptime(data.uptime || 0);
+  // ========================================
+  // CONNECTION DISPLAY
+  // ========================================
 
-    if (Array.isArray(data.zones)) {
-      data.zones.forEach((zone, index) => {
-        updateZoneData(Number(zone.zone || index + 1), zone);
+  function updateConnection(online, message) {
+    deviceOnline = online;
+
+    const connection = document.getElementById("connection");
+    const badge = document.getElementById("connection-badge");
+
+    connection.textContent =
+      online ? "● Connected" : "● Disconnected";
+
+    connection.className = online
+      ? "text-sm font-semibold text-green-200"
+      : "text-sm font-semibold text-red-200";
+
+    badge.textContent =
+      online ? "ONLINE" : "OFFLINE";
+
+    badge.className = online
+      ? "px-3 py-2 rounded-full text-sm bg-green-100 text-green-800"
+      : "px-3 py-2 rounded-full text-sm bg-red-100 text-red-700";
+
+    document.getElementById("connection-message").textContent =
+      message;
+
+    document.getElementById("btn-relay-on").disabled = !online;
+    document.getElementById("btn-relay-off").disabled = !online;
+    document.getElementById("btn-auto").disabled = !online;
+    document.getElementById("btn-manual").disabled = !online;
+  }
+
+  // ========================================
+  // RELAY DISPLAY
+  // ========================================
+
+  function updateRelayDisplay(isOn) {
+    currentRelayState = isOn;
+
+    const status = document.getElementById("relay-status");
+
+    status.textContent = isOn ? "ON" : "OFF";
+
+    status.className = isOn
+      ? "px-3 py-2 rounded-full text-sm font-bold bg-green-100 text-green-800"
+      : "px-3 py-2 rounded-full text-sm font-bold bg-gray-100 text-gray-700";
+
+    document.getElementById("info-relay").textContent =
+      isOn ? "ON" : "OFF";
+  }
+
+  // ========================================
+  // SENSOR DISPLAY
+  // ========================================
+
+  function updateSensors(zones) {
+    zones.forEach((zone, index) => {
+      const number = index + 1;
+
+      const percentage = zone.percentage;
+      const connected = zone.connected === true;
+
+      document.getElementById(`sensor-status-${number}`).textContent =
+        connected ? "CONNECTED" : "UNAVAILABLE";
+
+      document.getElementById(`sensor-status-${number}`).className =
+        connected
+          ? "text-xs text-green-600"
+          : "text-xs text-red-600";
+
+      document.getElementById(`moisture-${number}`).textContent =
+        connected && percentage !== null
+          ? `${percentage}%`
+          : "--%";
+
+      document.getElementById(`progress-${number}`).style.width =
+        connected ? `${percentage}%` : "0%";
+
+      document.getElementById(`raw-${number}`).textContent =
+        zone.raw ?? "--";
+
+      const needsWater =
+        connected && percentage < thresholds[index];
+
+      document.getElementById(`need-${number}`).textContent =
+        !connected
+          ? "Status: Unavailable"
+          : needsWater
+            ? "Status: Below threshold"
+            : "Status: Moisture sufficient";
+    });
+  }
+
+  // ========================================
+  // TIMER DISPLAY
+  // ========================================
+
+  function updateTimers(data) {
+    const timerState = data.timerState || "IDLE";
+
+    document.getElementById("timer-state").textContent =
+      timerState;
+
+    document.getElementById("timer-value").textContent =
+      formatDuration(data.timerRemainingMs || 0);
+
+    const cooldown = data.cooldownRemainingMs || 0;
+
+    document.getElementById("cooldown-state").textContent =
+      cooldown > 0 ? "ACTIVE" : "INACTIVE";
+
+    document.getElementById("cooldown-value").textContent =
+      formatDuration(cooldown);
+  }
+
+  // ========================================
+  // MODE DISPLAY
+  // ========================================
+
+  function updateMode(mode) {
+    currentMode = mode;
+
+    document.getElementById("btn-auto").classList.toggle(
+      "mode-active",
+      mode === "auto"
+    );
+
+    document.getElementById("btn-manual").classList.toggle(
+      "mode-active",
+      mode === "manual"
+    );
+
+    document.getElementById("mode-description").textContent =
+      mode === "auto"
+        ? "Automatic watering is enabled. Soil moisture controls the watering cycle."
+        : "Manual mode is enabled. Control the relay using your phone.";
+
+  }
+
+  // ========================================
+  // REFRESH DASHBOARD
+  // ========================================
+
+  async function refreshAllData() {
+    try {
+      const data = await apiFetch("/status");
+
+      updateConnection(
+        data.online === true,
+        data.online
+          ? "ESP32 is communicating with Render."
+          : "Backend is running, but ESP32 is offline."
+      );
+
+      if (!data.online) {
+        return;
+      }
+
+      document.getElementById("last-update").textContent =
+        "Updated " + new Date().toLocaleTimeString();
+
+      document.getElementById("device-ip").textContent =
+        "ESP32 IP: " + (data.ip || "--");
+
+      document.getElementById("info-ip").textContent =
+        data.ip || "--";
+
+      document.getElementById("info-uptime").textContent =
+        formatDuration((data.uptime || 0) * 1000);
+
+      updateRelayDisplay(data.relayState === true);
+      updateMode(data.mode || "manual");
+
+      updateTimers(data);
+
+      if (Array.isArray(data.zones)) {
+        updateSensors(data.zones);
+      }
+
+    } catch (error) {
+      updateConnection(false, error.message);
+    }
+  }
+
+  // ========================================
+  // RELAY COMMANDS
+  // ========================================
+
+  async function controlRelay(action) {
+    if (!deviceOnline) {
+      alert("ESP32 is offline.");
+      return;
+    }
+
+    const buttons = [
+      document.getElementById("btn-relay-on"),
+      document.getElementById("btn-relay-off")
+    ];
+
+    buttons.forEach(button => button.disabled = true);
+
+    try {
+      const result = await apiFetch(`/relay/${action}`, {
+        method: "POST"
       });
+
+      document.getElementById("relay-message").textContent =
+        `Command queued: Relay ${action.toUpperCase()}. Waiting for ESP32 confirmation.`;
+
+      log(`Relay ${action.toUpperCase()} command queued.`);
+
+      await refreshAllData();
+
+    } catch (error) {
+      document.getElementById("relay-message").textContent =
+        error.message;
+
+      log("Relay command failed: " + error.message);
+
+      alert(error.message);
+
+    } finally {
+      buttons.forEach(button => button.disabled = !deviceOnline);
+    }
+  }
+
+  document.getElementById("btn-relay-on")
+    .addEventListener("click", () => controlRelay("on"));
+
+  document.getElementById("btn-relay-off")
+    .addEventListener("click", () => controlRelay("off"));
+
+  // ========================================
+  // MODE COMMANDS
+  // ========================================
+
+  async function changeMode(mode) {
+    if (!deviceOnline) {
+      alert("ESP32 is offline.");
+      return;
     }
 
-    log(
-      data.online
-        ? 'ESP32 telemetry online.'
-        : 'Backend online; ESP32 offline.',
-      data.online ? 'success' : 'warn'
-    );
+    try {
+      await apiFetch(`/mode/${mode}`, {
+        method: "POST"
+      });
 
-  } catch (error) {
-    latestStatus = null;
+      log(`Mode change requested: ${mode.toUpperCase()}`);
 
-    updateConnectionStatus(false, false, error.message);
-    updateModeDisplay(null);
+      await refreshAllData();
 
-    log(`Connection failed: ${error.message}`, 'error');
-
-  } finally {
-    requestInProgress = false;
-  }
-}
-
-function updateConnectionStatus(
-  backendOnline,
-  deviceOnline,
-  errorMessage = ''
-) {
-  const status = document.getElementById('conn-status');
-  const indicator = document.getElementById('conn-indicator');
-  const panel = document.getElementById('connection-panel');
-
-  if (backendOnline && deviceOnline) {
-    status.textContent = 'ESP32 Online';
-    status.className = 'text-sm font-bold text-emerald-600';
-
-    indicator.className =
-      'inline-block w-2 h-2 rounded-full bg-emerald-500';
-
-    panel.classList.add('hidden');
-    setControlsDisabled(false);
-
-  } else if (backendOnline) {
-    status.textContent = 'ESP32 Offline';
-    status.className = 'text-sm font-bold text-yellow-600';
-
-    indicator.className =
-      'inline-block w-2 h-2 rounded-full bg-yellow-500';
-
-    panel.classList.remove('hidden');
-
-    document.getElementById('connection-error').textContent =
-      'Backend is reachable, but ESP32 telemetry is not arriving.';
-
-    setControlsDisabled(true);
-
-  } else {
-    status.textContent = 'Backend Offline';
-    status.className = 'text-sm font-bold text-red-600';
-
-    indicator.className =
-      'inline-block w-2 h-2 rounded-full bg-red-500';
-
-    panel.classList.remove('hidden');
-
-    document.getElementById('connection-error').textContent =
-      errorMessage || 'Cannot connect to backend.';
-
-    setControlsDisabled(true);
-  }
-}
-
-function updateModeDisplay(mode) {
-  const el = document.getElementById('mode-status');
-  const auto = document.getElementById('btn-auto-mode');
-  const manual = document.getElementById('btn-manual-mode');
-
-  auto.classList.remove('ring-4', 'ring-emerald-200');
-  manual.classList.remove('ring-4', 'ring-slate-300');
-
-  if (mode === 'auto') {
-    el.textContent = 'AUTOMATIC MODE';
-    el.className = 'text-emerald-600 font-bold';
-
-    auto.classList.add('ring-4', 'ring-emerald-200');
-
-  } else if (mode === 'manual') {
-    el.textContent = 'MANUAL MODE';
-    el.className = 'text-blue-600 font-bold';
-
-    manual.classList.add('ring-4', 'ring-slate-300');
-
-  } else {
-    el.textContent = 'UNKNOWN';
-    el.className = 'text-yellow-600 font-bold';
-  }
-}
-
-async function setOperatingMode(mode) {
-  if (!latestStatus || !latestStatus.online) {
-    showToast('ESP32 is offline.', 'error');
-    return;
+    } catch (error) {
+      alert(error.message);
+      log("Mode change failed: " + error.message);
+    }
   }
 
-  setControlsDisabled(true);
+  document.getElementById("btn-auto")
+    .addEventListener("click", () => changeMode("auto"));
 
-  try {
-    const response = await apiFetch(`/mode/${mode}`, {
-      method: 'POST'
+  document.getElementById("btn-manual")
+    .addEventListener("click", () => changeMode("manual"));
+
+  // ========================================
+  // CLEAR LOG
+  // ========================================
+
+  document.getElementById("clear-log")
+    .addEventListener("click", () => {
+      document.getElementById("activity-log").innerHTML = "";
     });
 
-    const data = await response.json().catch(() => ({}));
+  // ========================================
+  // INITIALIZATION
+  // ========================================
 
-    if (!response.ok) {
-      throw new Error(data.error || `HTTP ${response.status}`);
-    }
+  async function initialize() {
+    lucide.createIcons();
 
-    showToast(`${mode.toUpperCase()} mode command queued.`, 'info');
-    log(`Mode command queued: ${mode}`, 'success');
+    log("AgriSmart dashboard started.");
 
-    await wait(1200);
     await refreshAllData();
 
-  } catch (error) {
-    showToast(error.message, 'error');
-    log(`Mode command failed: ${error.message}`, 'error');
-
-  } finally {
-    setControlsDisabled(!(latestStatus && latestStatus.online));
-  }
-}
-
-async function controlRelay(action) {
-  if (!latestStatus || !latestStatus.online) {
-    showToast('ESP32 is offline.', 'error');
-    return;
+    setInterval(refreshAllData, REFRESH_INTERVAL);
   }
 
-  if (latestStatus.mode === 'auto') {
-    showToast('Switch to Manual Mode before controlling the relay.', 'warn');
-    return;
-  }
-
-  setControlsDisabled(true);
-
-  document.getElementById('btn-relay-on').classList.add('loading');
-  document.getElementById('btn-relay-off').classList.add('loading');
-
-  try {
-    const response = await apiFetch(`/relay/${action}`, {
-      method: 'POST'
-    });
-
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(data.error || `HTTP ${response.status}`);
-    }
-
-    showToast(
-      `Relay ${action.toUpperCase()} command queued. Waiting for device confirmation.`,
-      'info'
-    );
-
-    log(`Relay ${action} command queued.`, 'success');
-
-    await wait(1500);
-    await refreshAllData();
-
-  } catch (error) {
-    showToast(error.message, 'error');
-    log(`Relay command failed: ${error.message}`, 'error');
-
-  } finally {
-    document.getElementById('btn-relay-on').classList.remove('loading');
-    document.getElementById('btn-relay-off').classList.remove('loading');
-
-    setControlsDisabled(!(latestStatus && latestStatus.online));
-  }
-}
-
-function wait(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-function updateRelayDisplay(isOn) {
-  const status = document.getElementById('relay-status');
-  const display = document.getElementById('relay-state-display');
-
-  status.textContent = isOn ? 'ON' : 'OFF';
-
-  status.className = isOn
-    ? 'text-sm font-bold text-emerald-600'
-    : 'text-sm font-bold text-slate-600';
-
-  display.textContent = isOn ? 'ON' : 'OFF';
-
-  display.className = isOn
-    ? 'text-2xl font-bold text-emerald-600'
-    : 'text-2xl font-bold text-slate-800';
-}
-
-function updateTimerDisplay(data) {
-  timerState = String(data.timerState || 'IDLE').toUpperCase();
-
-  const remaining = Number(data.timerRemainingMs);
-
-  timerRemaining = Number.isFinite(remaining)
-    ? Math.max(0, remaining)
-    : 0;
-
-  const status = document.getElementById('timer-status');
-
-  const labels = {
-    WATERING: 'Automatic watering in progress',
-    COOLDOWN: 'Waiting for next cycle',
-    MANUAL: 'Manual relay control',
-    IDLE: 'System idle'
-  };
-
-  status.textContent = labels[timerState] || 'Waiting for data';
-
-  status.className = 'text-xs ' +
-    (timerState === 'WATERING'
-      ? 'text-emerald-600'
-      : timerState === 'COOLDOWN'
-        ? 'text-amber-600'
-        : 'text-slate-500');
-
-  renderTimer();
-}
-
-function renderTimer() {
-  const total = Math.ceil(timerRemaining / 1000);
-
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-
-  document.getElementById('timer-display').textContent =
-    hours > 0
-      ? `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`
-      : `${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`;
-}
-
-function updateWeatherDisplay(data) {
-  const status = document.getElementById('weather-status');
-  const description = document.getElementById('weather-description');
-
-  if (data.weatherAvailable === false) {
-    status.textContent = 'Unavailable';
-    status.className = 'text-lg font-bold text-red-600';
-    description.textContent = 'Automatic watering blocked';
-
-  } else if (data.weatherAvailable !== true) {
-    status.textContent = 'Unknown';
-    status.className = 'text-lg font-bold text-slate-500';
-    description.textContent = 'Waiting for weather data';
-
-  } else if (data.rainDetected === true) {
-    status.textContent = 'Rain Detected';
-    status.className = 'text-lg font-bold text-blue-600';
-    description.textContent =
-      data.weatherDescription || 'Automatic watering paused';
-
-  } else {
-    status.textContent = 'No Rain';
-    status.className = 'text-lg font-bold text-emerald-600';
-    description.textContent =
-      data.weatherDescription || 'Weather data available';
-  }
-}
-
-function updateZoneData(zoneId, data) {
-  if (![1, 2, 3].includes(zoneId)) return;
-
-  const moisture =
-    document.getElementById(`zone${zoneId}-moisture`);
-
-  const bar =
-    document.getElementById(`zone${zoneId}-bar`);
-
-  const status =
-    document.getElementById(`zone${zoneId}-status-text`);
-
-  const dot =
-    document.getElementById(`zone${zoneId}-status`);
-
-  const disconnected =
-    data.connected === false ||
-    data.sensorConnected === false ||
-    data.status === 'DISCONNECTED' ||
-    data.status === 'NO CONNECTION';
-
-  if (disconnected) {
-    moisture.textContent = '--%';
-    bar.style.width = '0%';
-
-    status.textContent = 'NO CONNECTION';
-    status.className =
-      'text-xs px-2 py-1 rounded-full bg-red-100 text-red-700';
-
-    dot.className = 'w-3 h-3 rounded-full bg-red-500';
-
-    document.getElementById(`zone${zoneId}-raw`).textContent = '--';
-
-    return;
-  }
-
-  const percentage = Number(data.percentage);
-
-  if (
-    data.percentage === null ||
-    data.percentage === undefined ||
-    !Number.isFinite(percentage)
-  ) {
-    moisture.textContent = '--%';
-    bar.style.width = '0%';
-
-    status.textContent = 'NO DATA';
-    status.className =
-      'text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700';
-
-    dot.className = 'w-3 h-3 rounded-full bg-yellow-500';
-
-    return;
-  }
-
-  const value = Math.max(0, Math.min(100, percentage));
-
-  moisture.textContent = `${value}%`;
-  bar.style.width = `${value}%`;
-
-  let label, badge, dotColor, textColor;
-
-  if (value < 30) {
-    label = 'Dry';
-    badge = 'bg-orange-100 text-orange-700';
-    dotColor = 'bg-orange-500';
-    textColor = 'text-orange-600';
-
-  } else if (value > 70) {
-    label = 'Wet';
-    badge = 'bg-blue-100 text-blue-700';
-    dotColor = 'bg-blue-500';
-    textColor = 'text-blue-600';
-
-  } else {
-    label = 'Good';
-    badge = 'bg-emerald-100 text-emerald-700';
-    dotColor = 'bg-emerald-500';
-    textColor = 'text-emerald-600';
-  }
-
-  moisture.className = `text-lg font-bold ${textColor}`;
-
-  status.textContent = label;
-  status.className = `text-xs px-2 py-1 rounded-full ${badge}`;
-
-  dot.className = `w-3 h-3 rounded-full ${dotColor}`;
-
-  if (data.raw !== undefined) {
-    document.getElementById(`zone${zoneId}-raw`).textContent = data.raw;
-  }
-
-  if (data.temperature !== undefined) {
-    document.getElementById(`zone${zoneId}-temp`).textContent =
-      `${data.temperature}°C`;
-  }
-
-  if (data.humidity !== undefined) {
-    document.getElementById(`zone${zoneId}-humidity`).textContent =
-      `${data.humidity}%`;
-  }
-
-  document.getElementById(`zone${zoneId}-updated`).textContent =
-    new Date().toLocaleTimeString();
-}
-
-async function readMoisture(zoneId) {
-  const button = document.querySelector(
-    `[data-zone-id="${zoneId}"] button`
-  );
-
-  const original = button.textContent;
-
-  button.disabled = true;
-  button.textContent = 'Reading...';
-
-  try {
-    const response = await apiFetch(`/moisture/${zoneId}`);
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || data.status || `HTTP ${response.status}`);
-    }
-
-    updateZoneData(zoneId, data);
-
-    showToast(
-      `Zone ${zoneId}: ${data.percentage ?? '--'}%`,
-      'success'
-    );
-
-  } catch (error) {
-    showToast(`Zone ${zoneId}: ${error.message}`, 'error');
-
-  } finally {
-    button.disabled = false;
-    button.textContent = original;
-  }
-}
-
-function formatUptime(seconds) {
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-
-  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-}
-
-window.refreshAllData = refreshAllData;
-window.readMoisture = readMoisture;
-window.setOperatingMode = setOperatingMode;
-window.controlRelay = controlRelay;
+  initialize();
 </script>
 
 </body>
