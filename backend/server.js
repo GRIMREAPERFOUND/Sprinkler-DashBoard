@@ -30,7 +30,8 @@ const state = {
     { zone: 3, connected: false, percentage: null, raw: null, threshold: 60 }
   ],
 
-  command: null
+  pendingCommand: null,
+  acknowledgedCommandId: "0"
 };
 
 function deviceOnline() {
@@ -41,11 +42,23 @@ function deviceOnline() {
 }
 
 function queueCommand(action) {
-  state.command = {
-    id: nextCommandId++,
-    action
+  if (state.pendingCommand) {
+    return null;
+  }
+
+  const command = {
+    id: String(nextCommandId++),
+    action,
+    requestedAt: Date.now()
   };
+
+  state.pendingCommand = command;
+  return command;
 }
+
+// ==========================================
+// HEALTH
+// ==========================================
 
 app.get("/health", (_req, res) => {
   res.json({
@@ -55,28 +68,48 @@ app.get("/health", (_req, res) => {
   });
 });
 
+// ==========================================
+// STATUS
+// ==========================================
+
 app.get("/status", (_req, res) => {
   res.json({
     online: deviceOnline(),
     ip: state.ip,
     uptime: state.uptime,
+
     relayState: state.relayState,
     mode: state.mode,
+
     timerState: state.timerState,
     timerRemainingMs: state.timerRemainingMs,
     cooldownRemainingMs: state.cooldownRemainingMs,
+
     zones: state.zones,
-    lastCommandId: state.command?.id || 0
+
+    pendingCommandId: state.pendingCommand?.id || null,
+    pendingCommand: state.pendingCommand?.action || null,
+
+    acknowledgedCommandId: state.acknowledgedCommandId,
+    lastCommandId: state.acknowledgedCommandId
   });
 });
+
+// ==========================================
+// ESP32 COMMANDS
+// ==========================================
 
 app.get("/commands", (_req, res) => {
   res.json({
     mode: state.mode,
-    commandId: state.command?.id || 0,
-    manualCommand: state.command?.action || ""
+    commandId: state.pendingCommand?.id || "0",
+    manualCommand: state.pendingCommand?.action || ""
   });
 });
+
+// ==========================================
+// RELAY CONTROL
+// ==========================================
 
 app.post("/relay/:action", (req, res) => {
   const action = String(req.params.action).toLowerCase();
@@ -95,16 +128,26 @@ app.post("/relay/:action", (req, res) => {
     });
   }
 
-  state.mode = "manual";
-  queueCommand(action);
+  // Relay commands do not change operating mode.
+  const command = queueCommand(action);
+
+  if (!command) {
+    return res.status(409).json({
+      ok: false,
+      error: "Another command is awaiting ESP32 confirmation."
+    });
+  }
 
   res.json({
     ok: true,
-    mode: state.mode,
     commandQueued: action,
-    commandId: state.command.id
+    commandId: command.id
   });
 });
+
+// ==========================================
+// OPERATING MODE
+// ==========================================
 
 app.post("/mode/:mode", (req, res) => {
   const mode = String(req.params.mode).toLowerCase();
@@ -123,16 +166,39 @@ app.post("/mode/:mode", (req, res) => {
     });
   }
 
+  if (state.pendingCommand) {
+    return res.status(409).json({
+      ok: false,
+      error: "Wait for the pending command to be confirmed."
+    });
+  }
+
+  const previousMode = state.mode;
+
   state.mode = mode;
-  queueCommand("off");
+
+  const command = queueCommand("mode");
+
+  if (!command) {
+    state.mode = previousMode;
+
+    return res.status(409).json({
+      ok: false,
+      error: "Could not queue mode change."
+    });
+  }
 
   res.json({
     ok: true,
     mode,
-    commandQueued: "off",
-    commandId: state.command.id
+    commandQueued: "mode",
+    commandId: command.id
   });
 });
+
+// ==========================================
+// MOISTURE
+// ==========================================
 
 app.get("/moisture/:zone", (req, res) => {
   const number = Number(req.params.zone);
@@ -152,6 +218,10 @@ app.get("/moisture/:zone", (req, res) => {
   res.json(state.zones[number - 1]);
 });
 
+// ==========================================
+// TELEMETRY
+// ==========================================
+
 app.post("/telemetry", (req, res) => {
   const body = req.body || {};
 
@@ -168,11 +238,17 @@ app.post("/telemetry", (req, res) => {
 
   state.relayState = body.relayState === true;
 
-  state.mode =
-    body.mode === "auto" ? "auto" : "manual";
+  // Do not overwrite a requested mode before the ESP32
+  // has received and acknowledged its mode command.
+  if (
+    !state.pendingCommand ||
+    state.pendingCommand.action !== "mode"
+  ) {
+    state.mode =
+      body.mode === "auto" ? "auto" : "manual";
+  }
 
-  state.timerState =
-    String(body.timerState || "IDLE");
+  state.timerState = String(body.timerState || "IDLE");
 
   state.timerRemainingMs = Math.max(
     0,
@@ -192,11 +268,14 @@ app.post("/telemetry", (req, res) => {
     return {
       zone: index + 1,
       connected,
+
       percentage:
         connected && Number.isFinite(percentage)
           ? Math.max(0, Math.min(100, percentage))
           : null,
+
       raw: Number.isFinite(raw) ? raw : null,
+
       threshold: Number(
         zone.threshold || [45, 55, 60][index]
       )
@@ -205,18 +284,25 @@ app.post("/telemetry", (req, res) => {
 
   const acknowledgedId = String(body.lastCommandId || "0");
 
+  // Only acknowledge the exact pending command.
   if (
-    state.command &&
-    acknowledgedId === String(state.command.id)
+    state.pendingCommand &&
+    acknowledgedId === state.pendingCommand.id
   ) {
-    state.command = null;
+    state.acknowledgedCommandId = acknowledgedId;
+    state.pendingCommand = null;
   }
 
   res.json({
     ok: true,
-    acknowledgedCommandId: acknowledgedId
+    acknowledgedCommandId: state.acknowledgedCommandId,
+    pendingCommandId: state.pendingCommand?.id || null
   });
 });
+
+// ==========================================
+// START SERVER
+// ==========================================
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`AgriSmart backend running on port ${PORT}`);
