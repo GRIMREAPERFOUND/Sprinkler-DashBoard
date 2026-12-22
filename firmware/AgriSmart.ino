@@ -1,4 +1,3 @@
-
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -9,7 +8,7 @@
 // WIFI CONFIGURATION
 // ==========================================
 
-const char* WIFI_SSID = "YOUR_WIFI_NAME";
+const char* WIFI_SSID = "YOUR_WIFI_SSID";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
 // ==========================================
@@ -26,17 +25,16 @@ const char* BACKEND_URL =
 // Soil moisture sensors
 const int SENSOR_PINS[3] = {35, 34, 33};
 
-// Shared pump relay: IN1
+// Relay input: IN1
 const int RELAY_PIN = 25;
 
-// Relay polarity.
+// Provisional relay polarity.
+// false = active HIGH
+// true  = active LOW
 //
-// This is provisionally set to active HIGH because
-// you reported that the physical relay state and
-// backend pumpState do not match.
-//
-// Test with the pump disconnected.
-// If the relay operates in reverse, change this to true.
+// Keep the pump disconnected during software testing.
+// Have an adult or qualified person verify the relay
+// polarity before connecting any external load.
 const bool RELAY_ACTIVE_LOW = false;
 
 // ==========================================
@@ -55,7 +53,6 @@ const int MOISTURE_THRESHOLD[3] = {
   45, 55, 60
 };
 
-// Set false if a sensor is intentionally disconnected.
 const bool SENSOR_ENABLED[3] = {
   true, true, true
 };
@@ -87,7 +84,10 @@ struct ZoneData {
 
 ZoneData zones[3];
 
-bool pumpState = false;
+// Software-commanded relay state.
+// This is not physical relay contact feedback.
+bool relayState = false;
+
 bool autoMode = false;
 
 bool automaticWateringActive = false;
@@ -115,7 +115,7 @@ String espIp = "";
 // RELAY CONTROL
 // ==========================================
 
-void setPump(bool on) {
+void setRelay(bool on) {
 
   int output;
 
@@ -127,11 +127,9 @@ void setPump(bool on) {
 
   digitalWrite(RELAY_PIN, output);
 
-  // Read back the GPIO output level.
-  int actualOutput = digitalRead(RELAY_PIN);
-
-  // Update software state based on the output level.
-  pumpState = (actualOutput == output);
+  // Store the commanded state.
+  // GPIO readback does not verify physical relay contacts.
+  relayState = on;
 
   Serial.println();
   Serial.println("========== RELAY STATUS ==========");
@@ -140,10 +138,10 @@ void setPump(bool on) {
   Serial.println(on ? "ON" : "OFF");
 
   Serial.print("GPIO 25 output: ");
-  Serial.println(actualOutput == HIGH ? "HIGH" : "LOW");
+  Serial.println(output == HIGH ? "HIGH" : "LOW");
 
-  Serial.print("Software pump state: ");
-  Serial.println(pumpState ? "ON" : "OFF");
+  Serial.print("Software relay state: ");
+  Serial.println(relayState ? "ON" : "OFF");
 
   Serial.println("==================================");
 }
@@ -204,8 +202,9 @@ bool backendRequest(
 
   WiFiClientSecure client;
 
-  // Temporary testing only.
-  // Production deployment should validate the server certificate.
+  // Temporary testing configuration.
+  // This disables certificate verification.
+  // Use certificate validation for production.
   client.setInsecure();
 
   HTTPClient http;
@@ -309,8 +308,8 @@ void readSensors() {
 
     zones[i].raw = reading;
 
-    // Analog ADC readings alone cannot reliably
-    // determine whether a sensor is disconnected.
+    // ADC readings alone cannot reliably identify
+    // a physically disconnected sensor.
     zones[i].connected =
       reading >= 0 && reading <= 4095;
 
@@ -351,7 +350,6 @@ void updateWeatherFromJson(JsonDocument& doc) {
   weatherAvailable =
     doc["weatherAvailable"] | false;
 
-  // Support either backend field name.
   if (!doc["rainDetected"].isNull()) {
 
     isRaining = doc["rainDetected"].as<bool>();
@@ -388,7 +386,7 @@ void updateTimerStatus() {
 
   unsigned long now = millis();
 
-  if (!autoMode && pumpState) {
+  if (!autoMode && relayState) {
 
     timerState = "MANUAL";
     timerRemainingMs = 0;
@@ -436,7 +434,7 @@ void updateTimerStatus() {
 
 void stopAutomaticWatering() {
 
-  setPump(false);
+  setRelay(false);
 
   automaticWateringActive = false;
 
@@ -470,20 +468,20 @@ void processManualCommand(
     automaticWateringActive = false;
     cooldownActive = false;
 
-    setPump(true);
+    setRelay(true);
 
-    Serial.println("Manual pump ON.");
+    Serial.println("Manual relay ON.");
 
   } else if (command == "off") {
 
     automaticWateringActive = false;
 
-    setPump(false);
+    setRelay(false);
 
-    Serial.println("Manual pump OFF.");
+    Serial.println("Manual relay OFF.");
   }
 
-  // Acknowledge only after processing.
+  // Acknowledge after processing.
   lastProcessedCommandId = commandId;
 
   Serial.print("Acknowledged command: ");
@@ -540,10 +538,10 @@ void checkCommands() {
 
   autoMode = (receivedMode == "auto");
 
-  // Stop pump on operating-mode change.
+  // Stop relay when operating mode changes.
   if (previousAutoMode != autoMode) {
 
-    setPump(false);
+    setRelay(false);
 
     automaticWateringActive = false;
     cooldownActive = false;
@@ -572,11 +570,13 @@ void checkCommands() {
   Serial.println(receivedMode);
 
   Serial.print("Received command ID: ");
+
   Serial.println(
     commandId.length() ? commandId : "NONE"
   );
 
   Serial.print("Received manual command: ");
+
   Serial.println(
     command.length() ? command : "NONE"
   );
@@ -654,9 +654,9 @@ void automaticWatering() {
 
   if (WiFi.status() != WL_CONNECTED) {
 
-    if (pumpState || automaticWateringActive) {
+    if (relayState || automaticWateringActive) {
 
-      setPump(false);
+      setRelay(false);
 
       automaticWateringActive = false;
     }
@@ -705,13 +705,13 @@ void automaticWatering() {
     Serial.println("Cooldown completed.");
   }
 
-  // Start one shared pump cycle.
+  // Start one shared relay activation cycle.
   if (anyZoneNeedsWater()) {
 
     automaticWateringActive = true;
     wateringStartedAt = now;
 
-    setPump(true);
+    setRelay(true);
 
     Serial.println(
       "Automatic watering started."
@@ -727,7 +727,7 @@ void sendTelemetry() {
 
   JsonDocument doc;
 
-  doc["pumpState"] = pumpState;
+  doc["relayState"] = relayState;
 
   doc["mode"] =
     autoMode ? "auto" : "manual";
@@ -770,7 +770,7 @@ void sendTelemetry() {
       MOISTURE_THRESHOLD[i];
 
     zone["relayOn"] =
-      pumpState;
+      relayState;
   }
 
   String body;
@@ -820,7 +820,7 @@ void setup() {
 
   digitalWrite(RELAY_PIN, offOutput);
 
-  pumpState = false;
+  relayState = false;
 
   // Configure analog resolution.
   analogReadResolution(12);
@@ -852,12 +852,12 @@ void loop() {
 
   unsigned long now = millis();
 
-  // WiFi disconnection fails safe.
+  // Wi-Fi disconnection fails safe.
   if (WiFi.status() != WL_CONNECTED) {
 
-    if (pumpState || automaticWateringActive) {
+    if (relayState || automaticWateringActive) {
 
-      setPump(false);
+      setRelay(false);
     }
 
     automaticWateringActive = false;
