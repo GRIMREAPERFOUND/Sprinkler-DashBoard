@@ -50,6 +50,11 @@
       font-weight: bold;
     }
 
+    .mode-btn:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+
     .mode-active {
       background: #166534;
       color: white;
@@ -140,13 +145,13 @@
 
     <div class="grid grid-cols-2 gap-3">
       <button id="btn-relay-on"
-        class="control-btn on-btn">
+        class="control-btn on-btn" disabled>
         <i data-lucide="power" class="inline mr-1"></i>
         Relay ON
       </button>
 
       <button id="btn-relay-off"
-        class="control-btn off-btn">
+        class="control-btn off-btn" disabled>
         <i data-lucide="power-off" class="inline mr-1"></i>
         Relay OFF
       </button>
@@ -166,12 +171,12 @@
     </p>
 
     <div class="grid grid-cols-2 gap-3">
-      <button id="btn-auto" class="mode-btn">
+      <button id="btn-auto" class="mode-btn" disabled>
         <i data-lucide="sprout" class="inline mr-1"></i>
         AUTO
       </button>
 
-      <button id="btn-manual" class="mode-btn">
+      <button id="btn-manual" class="mode-btn" disabled>
         <i data-lucide="hand" class="inline mr-1"></i>
         MANUAL
       </button>
@@ -192,13 +197,11 @@
         <h2 class="font-bold text-lg">Watering Timer</h2>
       </div>
 
-      <div id="timer-state"
-        class="text-xl font-bold">
+      <div id="timer-state" class="text-xl font-bold">
         IDLE
       </div>
 
-      <div id="timer-value"
-        class="text-3xl font-extrabold mt-2">
+      <div id="timer-value" class="text-3xl font-extrabold mt-2">
         00:00
       </div>
 
@@ -213,13 +216,11 @@
         <h2 class="font-bold text-lg">Cooldown</h2>
       </div>
 
-      <div id="cooldown-state"
-        class="text-xl font-bold">
+      <div id="cooldown-state" class="text-xl font-bold">
         INACTIVE
       </div>
 
-      <div id="cooldown-value"
-        class="text-3xl font-extrabold mt-2">
+      <div id="cooldown-value" class="text-3xl font-extrabold mt-2">
         00:00:00
       </div>
 
@@ -343,8 +344,7 @@
     <div class="flex justify-between items-center mb-3">
       <h2 class="font-bold text-lg">Activity Log</h2>
 
-      <button id="clear-log"
-        class="text-sm text-red-600">
+      <button id="clear-log" class="text-sm text-red-600">
         Clear
       </button>
     </div>
@@ -369,11 +369,16 @@
   const API =
     "https://this-f-plant-has-too-much-work-dashboard.onrender.com";
 
-  const REFRESH_INTERVAL = 3000;
+  const REFRESH_INTERVAL = 1000;
 
   let deviceOnline = false;
   let currentMode = "manual";
   let currentRelayState = false;
+
+  // Relay command lock
+  let relayCommandPending = false;
+  let pendingRelayCommandId = null;
+  let pendingRelayDesiredState = null;
 
   const thresholds = [45, 55, 60];
 
@@ -383,7 +388,6 @@
 
   function log(message) {
     const container = document.getElementById("activity-log");
-
     const item = document.createElement("p");
 
     item.className = "border-b border-gray-100 pb-2";
@@ -394,7 +398,7 @@
     container.prepend(item);
   }
 
-  function formatDuration(ms, includeSeconds = true) {
+  function formatDuration(ms) {
     const total = Math.max(0, Math.floor(ms / 1000));
 
     const days = Math.floor(total / 86400);
@@ -404,11 +408,6 @@
 
     if (days > 0) {
       return `${days}d ${String(hours).padStart(2, "0")}:` +
-        `${String(minutes).padStart(2, "0")}`;
-    }
-
-    if (!includeSeconds) {
-      return `${String(hours).padStart(2, "0")}:` +
         `${String(minutes).padStart(2, "0")}`;
     }
 
@@ -433,6 +432,21 @@
     }
 
     return data;
+  }
+
+  // ========================================
+  // RELAY BUTTON LOCK
+  // ========================================
+
+  function updateRelayButtons() {
+    const disabled =
+      !deviceOnline || relayCommandPending;
+
+    document.getElementById("btn-relay-on").disabled =
+      disabled;
+
+    document.getElementById("btn-relay-off").disabled =
+      disabled;
   }
 
   // ========================================
@@ -462,10 +476,13 @@
     document.getElementById("connection-message").textContent =
       message;
 
-    document.getElementById("btn-relay-on").disabled = !online;
-    document.getElementById("btn-relay-off").disabled = !online;
-    document.getElementById("btn-auto").disabled = !online;
-    document.getElementById("btn-manual").disabled = !online;
+    updateRelayButtons();
+
+    document.getElementById("btn-auto").disabled =
+      !online || relayCommandPending;
+
+    document.getElementById("btn-manual").disabled =
+      !online || relayCommandPending;
   }
 
   // ========================================
@@ -512,7 +529,9 @@
           : "--%";
 
       document.getElementById(`progress-${number}`).style.width =
-        connected ? `${percentage}%` : "0%";
+        connected && Number.isFinite(percentage)
+          ? `${percentage}%`
+          : "0%";
 
       document.getElementById(`raw-${number}`).textContent =
         zone.raw ?? "--";
@@ -572,7 +591,43 @@
       mode === "auto"
         ? "Automatic watering is enabled. Soil moisture controls the watering cycle."
         : "Manual mode is enabled. Control the relay using your phone.";
+  }
 
+  // ========================================
+  // RELAY ACKNOWLEDGMENT
+  // ========================================
+
+  function checkRelayAcknowledgment(data) {
+    if (
+      !relayCommandPending ||
+      pendingRelayCommandId === null
+    ) {
+      return;
+    }
+
+    const acknowledged =
+      String(data.acknowledgedCommandId) ===
+      pendingRelayCommandId;
+
+    const stateMatches =
+      data.relayState === pendingRelayDesiredState;
+
+    if (acknowledged && stateMatches) {
+
+      const completedAction =
+        pendingRelayDesiredState ? "ON" : "OFF";
+
+      relayCommandPending = false;
+      pendingRelayCommandId = null;
+      pendingRelayDesiredState = null;
+
+      document.getElementById("relay-message").textContent =
+        `Relay ${completedAction} confirmed by ESP32.`;
+
+      log(`Relay ${completedAction} confirmed by ESP32.`);
+
+      updateRelayButtons();
+    }
   }
 
   // ========================================
@@ -593,6 +648,9 @@
       if (!data.online) {
         return;
       }
+
+      // Check the command acknowledgment.
+      checkRelayAcknowledgment(data);
 
       document.getElementById("last-update").textContent =
         "Updated " + new Date().toLocaleTimeString();
@@ -615,6 +673,8 @@
         updateSensors(data.zones);
       }
 
+      updateRelayButtons();
+
     } catch (error) {
       updateConnection(false, error.message);
     }
@@ -625,40 +685,55 @@
   // ========================================
 
   async function controlRelay(action) {
-    if (!deviceOnline) {
-      alert("ESP32 is offline.");
+
+    if (!deviceOnline || relayCommandPending) {
       return;
     }
 
-    const buttons = [
-      document.getElementById("btn-relay-on"),
-      document.getElementById("btn-relay-off")
-    ];
+    // Lock both buttons immediately.
+    relayCommandPending = true;
 
-    buttons.forEach(button => button.disabled = true);
+    pendingRelayDesiredState =
+      action === "on";
+
+    pendingRelayCommandId = null;
+
+    updateRelayButtons();
+
+    const message =
+      document.getElementById("relay-message");
+
+    message.textContent =
+      `Sending Relay ${action.toUpperCase()} command...`;
 
     try {
+
       const result = await apiFetch(`/relay/${action}`, {
         method: "POST"
       });
 
-      document.getElementById("relay-message").textContent =
-        `Command queued: Relay ${action.toUpperCase()}. Waiting for ESP32 confirmation.`;
+      pendingRelayCommandId =
+        String(result.commandId);
 
-      log(`Relay ${action.toUpperCase()} command queued.`);
+      message.textContent =
+        `Relay ${action.toUpperCase()} requested. Waiting for ESP32 confirmation...`;
 
-      await refreshAllData();
+      log(
+        `Relay ${action.toUpperCase()} command sent. ID: ${pendingRelayCommandId}`
+      );
 
     } catch (error) {
-      document.getElementById("relay-message").textContent =
-        error.message;
+
+      // No command was accepted by the backend.
+      relayCommandPending = false;
+      pendingRelayCommandId = null;
+      pendingRelayDesiredState = null;
+
+      updateRelayButtons();
+
+      message.textContent = error.message;
 
       log("Relay command failed: " + error.message);
-
-      alert(error.message);
-
-    } finally {
-      buttons.forEach(button => button.disabled = !deviceOnline);
     }
   }
 
@@ -673,12 +748,16 @@
   // ========================================
 
   async function changeMode(mode) {
-    if (!deviceOnline) {
-      alert("ESP32 is offline.");
+
+    if (!deviceOnline || relayCommandPending) {
       return;
     }
 
+    document.getElementById("btn-auto").disabled = true;
+    document.getElementById("btn-manual").disabled = true;
+
     try {
+
       await apiFetch(`/mode/${mode}`, {
         method: "POST"
       });
@@ -688,8 +767,18 @@
       await refreshAllData();
 
     } catch (error) {
-      alert(error.message);
+
       log("Mode change failed: " + error.message);
+
+      alert(error.message);
+
+    } finally {
+
+      document.getElementById("btn-auto").disabled =
+        !deviceOnline;
+
+      document.getElementById("btn-manual").disabled =
+        !deviceOnline;
     }
   }
 
@@ -713,6 +802,7 @@
   // ========================================
 
   async function initialize() {
+
     lucide.createIcons();
 
     log("AgriSmart dashboard started.");
