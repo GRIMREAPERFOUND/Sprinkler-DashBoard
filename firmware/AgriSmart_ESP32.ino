@@ -1,557 +1,398 @@
 
-/*
-  AgriSmart ESP32 Firmware
-
-  Hardware:
-    Zone 1 sensor: GPIO 35
-    Zone 2 sensor: GPIO 34
-    Zone 3 sensor: GPIO 33
-
-    Zone 1 relay: GPIO 25
-    Zone 2 relay: GPIO 26
-    Zone 3 relay: GPIO 27
-
-  Sensors: Capacitive Soil Moisture Sensor V2
-  Sensor supply: 3.3V
-  Relay logic: ACTIVE-LOW (verify your relay module)
-
-  Backend:
-    Render HTTPS
-*/
-
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
-#include <math.h>
 
-// =====================================================
-// WIFI
-// =====================================================
+// ==========================================
+// WIFI CONFIGURATION
+// ==========================================
 
 const char* WIFI_SSID = "Converge_2.4GHz_zeUR6c";
 const char* WIFI_PASSWORD = "NXxeHbAK";
 
-// =====================================================
-// RENDER BACKEND
-// =====================================================
+// ==========================================
+// BACKEND CONFIGURATION
+// ==========================================
 
 const char* BACKEND_URL =
   "https://this-f-plant-has-too-much-work-dashboard.onrender.com";
 
-// Requires an Arduino-ESP32 core that supports
-// WiFiClientSecure::useBuiltinCACertBundle().
+// ==========================================
+// HARDWARE PINS
+// ==========================================
 
-// =====================================================
-// HARDWARE
-// =====================================================
-
-const int ZONES = 3;
-
-const int sensorPins[ZONES] = {
+// Soil moisture sensors
+const int SENSOR_PINS[3] = {
   35, 34, 33
 };
 
-const int relayPins[ZONES] = {
-  25, 26, 27
+// Single shared pump relay
+const int RELAY_PIN = 25;
+
+// Change this only after verifying your relay module's
+// trigger behavior.
+const bool RELAY_ACTIVE_LOW = true;
+
+// ==========================================
+// SENSOR CONFIGURATION
+// ==========================================
+
+// Based on your provided raw calibration readings.
+// Dry = lower moisture percentage.
+// Wet = higher moisture percentage.
+
+const int DRY_VALUE[3] = {
+  3245, 3170, 1137
 };
 
-// Assumes active-LOW relay modules.
-// Change these only if your module uses active-HIGH logic.
-const int RELAY_ON = LOW;
-const int RELAY_OFF = HIGH;
-
-// =====================================================
-// MOISTURE CALIBRATION
-// =====================================================
-
-// Provisional values from the original firmware.
-// These are starting values, NOT verified calibration.
-// Replace each zone's values after measuring its own
-// sensor in dry soil and wet soil.
-
-const int RAW_DRY[ZONES] = {
-  4095, 4095, 4095
+const int WET_VALUE[3] = {
+  822, 702, 0
 };
 
-const int RAW_WET[ZONES] = {
-  1500, 1500, 1500
+// Moisture thresholds for automatic watering.
+const int MOISTURE_THRESHOLD[3] = {
+  45, 55, 60
 };
 
-const float thresholds[ZONES] = {
-  45.0, 55.0, 60.0
+// Set a sensor to false when it is physically disconnected.
+// Example: only Zone 1 connected:
+// {true, false, false}
+const bool SENSOR_ENABLED[3] = {
+  true, true, true
 };
 
-// Software plausibility checks.
-// These do not guarantee open-wire detection.
-const int SENSOR_RAW_MIN = 40;
-const int SENSOR_RAW_MAX = 4050;
-const int SENSOR_MAX_SPREAD = 350;
-
-// =====================================================
+// ==========================================
 // TIMING
-// =====================================================
+// ==========================================
 
-const unsigned long WATER_DURATION_MS =
-  2UL * 60UL * 1000UL;
+const unsigned long SENSOR_INTERVAL = 3000;
+const unsigned long COMMAND_INTERVAL = 3000;
+const unsigned long TELEMETRY_INTERVAL = 5000;
 
-const unsigned long CYCLE_INTERVAL_MS =
-  24UL * 60UL * 60UL * 1000UL;
+// Automatic watering: 2 minutes
+const unsigned long WATER_DURATION = 2UL * 60UL * 1000UL;
 
-const unsigned long SENSOR_INTERVAL_MS = 2000UL;
-const unsigned long COMMAND_INTERVAL_MS = 2000UL;
-const unsigned long TELEMETRY_INTERVAL_MS = 5000UL;
-const unsigned long WEATHER_RETRY_MS = 10UL * 60UL * 1000UL;
+// Cooldown: 23 hours and 58 minutes
+const unsigned long COOLDOWN_DURATION =
+  23UL * 60UL * 60UL * 1000UL +
+  58UL * 60UL * 1000UL;
 
-// =====================================================
-// DATA STRUCTURES
-// =====================================================
+// ==========================================
+// SYSTEM VARIABLES
+// ==========================================
 
 struct ZoneData {
   int raw = 0;
-  int spread = 0;
-  float percentage = 0.0f;
+  int moisture = 0;
   bool connected = false;
-  bool relayOn = false;
 };
 
-ZoneData zones[ZONES];
+ZoneData zones[3];
 
-enum RunState {
-  IDLE,
-  WATERING
-};
+bool pumpState = false;
+bool autoMode = false;
 
-RunState runState = IDLE;
-
-String operatingMode = "auto";
-
-bool manualPumpOn = false;
-bool weatherAvailable = false;
-bool rainDetected = true;
-bool backendAvailable = false;
-
-int activeZone = -1;
-int nextZoneIndex = 0;
+bool automaticWateringActive = false;
 
 unsigned long wateringStartedAt = 0;
-unsigned long cycleStartedAt = 0;
-unsigned long nextCycleAt = 0;
+unsigned long cooldownStartedAt = 0;
+
+bool cooldownActive = false;
 
 unsigned long lastSensorRead = 0;
-unsigned long lastCommandPoll = 0;
-unsigned long lastTelemetryPost = 0;
-unsigned long nextWeatherRetryAt = 0;
+unsigned long lastCommandCheck = 0;
+unsigned long lastTelemetry = 0;
 
-// =====================================================
-// MOISTURE CONVERSION
-// =====================================================
+String lastCommandId = "";
+String lastProcessedCommandId = "";
 
-float rawToPercentage(int zone, int raw) {
-  int dry = RAW_DRY[zone];
-  int wet = RAW_WET[zone];
+String timerState = "IDLE";
+unsigned long timerRemainingMs = 0;
 
-  if (dry == wet) {
-    return 0.0f;
-  }
+bool weatherAvailable = false;
+bool isRaining = true;
+String weatherDescription = "Weather unavailable";
 
-  float value =
-    ((float)(dry - raw) * 100.0f) /
-    (float)(dry - wet);
+String espIp = "";
 
-  return constrain(value, 0.0f, 100.0f);
-}
-
-// =====================================================
+// ==========================================
 // RELAY CONTROL
-// =====================================================
+// ==========================================
 
-void setZoneRelay(int zone, bool on) {
-  if (zone < 0 || zone >= ZONES) {
-    return;
-  }
+void setPump(bool on) {
+  pumpState = on;
 
-  // Never activate a zone with an invalid sensor reading.
-  if (on && !zones[zone].connected) {
-    on = false;
-  }
+  int output;
 
-  digitalWrite(
-    relayPins[zone],
-    on ? RELAY_ON : RELAY_OFF
-  );
-
-  zones[zone].relayOn = on;
-}
-
-void allRelaysOff() {
-  for (int i = 0; i < ZONES; i++) {
-    digitalWrite(relayPins[i], RELAY_OFF);
-    zones[i].relayOn = false;
-  }
-
-  manualPumpOn = false;
-  activeZone = -1;
-  nextZoneIndex = 0;
-  runState = IDLE;
-}
-
-// =====================================================
-// SENSOR READING
-// =====================================================
-
-void readAllSensors() {
-  for (int i = 0; i < ZONES; i++) {
-    const int samples = 12;
-
-    uint32_t total = 0;
-    int minimum = 4095;
-    int maximum = 0;
-
-    for (int s = 0; s < samples; s++) {
-      int reading = analogRead(sensorPins[i]);
-
-      total += reading;
-
-      if (reading < minimum) {
-        minimum = reading;
-      }
-
-      if (reading > maximum) {
-        maximum = reading;
-      }
-
-      delay(2);
-    }
-
-    int raw = total / samples;
-    int spread = maximum - minimum;
-
-    zones[i].raw = raw;
-    zones[i].spread = spread;
-
-    bool plausible =
-      raw >= SENSOR_RAW_MIN &&
-      raw <= SENSOR_RAW_MAX &&
-      spread <= SENSOR_MAX_SPREAD;
-
-    zones[i].connected = plausible;
-
-    if (plausible) {
-      zones[i].percentage =
-        rawToPercentage(i, raw);
-    } else {
-      zones[i].percentage = 0.0f;
-
-      // Immediately stop only the affected zone.
-      if (zones[i].relayOn) {
-        setZoneRelay(i, false);
-      }
-    }
-
-    Serial.printf(
-      "Zone %d | Raw: %d | Spread: %d | Moisture: %.1f%% | Sensor: %s\n",
-      i + 1,
-      raw,
-      spread,
-      zones[i].percentage,
-      zones[i].connected ? "VALID READING" : "INVALID READING"
-    );
-  }
-}
-
-// =====================================================
-// MANUAL MODE
-// =====================================================
-
-void applyManualOutputs() {
-  if (!manualPumpOn) {
-    for (int i = 0; i < ZONES; i++) {
-      setZoneRelay(i, false);
-    }
-    return;
-  }
-
-  bool anyEligibleZone = false;
-
-  for (int i = 0; i < ZONES; i++) {
-    if (zones[i].connected) {
-      setZoneRelay(i, true);
-      anyEligibleZone = true;
-    } else {
-      setZoneRelay(i, false);
-    }
-  }
-
-  if (!anyEligibleZone) {
-    Serial.println(
-      "MANUAL: No valid sensor readings. All relays OFF."
-    );
-  }
-}
-
-void applyManualState(bool on) {
-  operatingMode = "manual";
-
-  activeZone = -1;
-  runState = IDLE;
-
-  manualPumpOn = on;
-
-  if (on) {
-    applyManualOutputs();
-    Serial.println(
-      "MANUAL: Eligible sensor zones activated."
-    );
+  if (RELAY_ACTIVE_LOW) {
+    output = on ? LOW : HIGH;
   } else {
-    for (int i = 0; i < ZONES; i++) {
-      setZoneRelay(i, false);
-    }
+    output = on ? HIGH : LOW;
+  }
 
-    Serial.println("MANUAL: All relays OFF.");
+  digitalWrite(RELAY_PIN, output);
+
+  Serial.print("Pump: ");
+  Serial.println(on ? "ON" : "OFF");
+}
+
+// ==========================================
+// WIFI CONNECTION
+// ==========================================
+
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  Serial.print("Connecting to WiFi");
+
+  unsigned long started = millis();
+
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - started < 20000) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    espIp = WiFi.localIP().toString();
+
+    Serial.println("WiFi connected.");
+    Serial.print("IP Address: ");
+    Serial.println(espIp);
+  } else {
+    Serial.println("WiFi connection failed.");
   }
 }
 
-// =====================================================
-// AUTOMATIC WATERING
-// =====================================================
+// ==========================================
+// HTTPS REQUEST HELPER
+// ==========================================
 
-void startNextEligibleZone() {
-  while (nextZoneIndex < ZONES) {
-    int i = nextZoneIndex;
-    nextZoneIndex++;
+bool backendRequest(
+  const String& path,
+  const String& method,
+  const String& body,
+  String& response
+) {
+  if (WiFi.status() != WL_CONNECTED) {
+    return false;
+  }
 
-    if (!zones[i].connected) {
-      Serial.printf(
-        "Zone %d skipped: invalid sensor reading.\n",
-        i + 1
+  WiFiClientSecure client;
+
+  // Temporary testing configuration.
+  // For production, configure certificate validation.
+  client.setInsecure();
+
+  HTTPClient http;
+
+  String url = String(BACKEND_URL) + path;
+
+  if (!http.begin(client, url)) {
+    Serial.println("HTTP begin failed.");
+    return false;
+  }
+
+  http.setTimeout(8000);
+  http.addHeader("Accept", "application/json");
+
+  int httpCode = -1;
+
+  if (method == "GET") {
+    httpCode = http.GET();
+  } else if (method == "POST") {
+    http.addHeader("Content-Type", "application/json");
+    httpCode = http.POST(body);
+  }
+
+  if (httpCode > 0) {
+    response = http.getString();
+  } else {
+    Serial.print("HTTP error: ");
+    Serial.println(http.errorToString(httpCode));
+  }
+
+  http.end();
+
+  return httpCode >= 200 && httpCode < 300;
+}
+
+// ==========================================
+// READ SOIL SENSORS
+// ==========================================
+
+int calculateMoisture(int raw, int dryValue, int wetValue) {
+  if (dryValue == wetValue) {
+    return 0;
+  }
+
+  float percentage =
+    ((float)(dryValue - raw) /
+     (float)(dryValue - wetValue)) * 100.0;
+
+  percentage = constrain(percentage, 0, 100);
+
+  return (int)round(percentage);
+}
+
+void readSensors() {
+  for (int i = 0; i < 3; i++) {
+
+    if (!SENSOR_ENABLED[i]) {
+      zones[i].connected = false;
+      zones[i].raw = 0;
+      zones[i].moisture = 0;
+      continue;
+    }
+
+    int reading = analogRead(SENSOR_PINS[i]);
+
+    zones[i].raw = reading;
+
+    // This is only a basic plausibility check.
+    // A floating disconnected input can still produce
+    // plausible readings.
+    zones[i].connected =
+      reading >= 0 && reading <= 4095;
+
+    if (zones[i].connected) {
+      zones[i].moisture = calculateMoisture(
+        reading,
+        DRY_VALUE[i],
+        WET_VALUE[i]
       );
-      continue;
     }
 
-    if (zones[i].percentage >= thresholds[i]) {
-      Serial.printf(
-        "Zone %d skipped: moisture %.1f%% meets threshold %.1f%%.\n",
-        i + 1,
-        zones[i].percentage,
-        thresholds[i]
-      );
-      continue;
-    }
-
-    activeZone = i;
-
-    setZoneRelay(i, true);
-
-    if (!zones[i].relayOn) {
-      activeZone = -1;
-      continue;
-    }
-
-    wateringStartedAt = millis();
-    runState = WATERING;
-
-    Serial.printf(
-      "Watering Zone %d for 2 minutes. Moisture: %.1f%%\n",
-      i + 1,
-      zones[i].percentage
+    Serial.print("Zone ");
+    Serial.print(i + 1);
+    Serial.print(" | Raw: ");
+    Serial.print(zones[i].raw);
+    Serial.print(" | Moisture: ");
+    Serial.print(zones[i].moisture);
+    Serial.print("% | Sensor: ");
+    Serial.println(
+      zones[i].connected ? "ENABLED" : "DISABLED"
     );
-
-    return;
-  }
-
-  allRelaysOff();
-
-  // The next cycle is scheduled from the start of this cycle.
-  nextCycleAt = cycleStartedAt + CYCLE_INTERVAL_MS;
-
-  Serial.println(
-    "Automatic cycle complete. Waiting for next cycle."
-  );
-}
-
-void beginAutomaticCycle() {
-  readAllSensors();
-
-  cycleStartedAt = millis();
-  nextZoneIndex = 0;
-  activeZone = -1;
-  runState = IDLE;
-
-  Serial.println("Starting automatic zone check.");
-
-  startNextEligibleZone();
-}
-
-void updateAutomaticSystem() {
-  if (operatingMode != "auto") {
-    return;
-  }
-
-  if (runState == WATERING) {
-    if (
-      activeZone < 0 ||
-      !zones[activeZone].connected
-    ) {
-      if (activeZone >= 0) {
-        setZoneRelay(activeZone, false);
-
-        Serial.printf(
-          "Zone %d stopped: invalid sensor reading.\n",
-          activeZone + 1
-        );
-      }
-
-      activeZone = -1;
-      runState = IDLE;
-
-      startNextEligibleZone();
-      return;
-    }
-
-    if (
-      millis() - wateringStartedAt >=
-      WATER_DURATION_MS
-    ) {
-      setZoneRelay(activeZone, false);
-
-      Serial.printf(
-        "Zone %d watering finished.\n",
-        activeZone + 1
-      );
-
-      activeZone = -1;
-      runState = IDLE;
-
-      startNextEligibleZone();
-    }
-
-    return;
-  }
-
-  if (
-    nextCycleAt == 0 ||
-    (long)(millis() - nextCycleAt) >= 0
-  ) {
-    if (!weatherAvailable) {
-      if (millis() >= nextWeatherRetryAt) {
-        Serial.println(
-          "Automatic watering paused: weather unavailable."
-        );
-
-        nextWeatherRetryAt =
-          millis() + WEATHER_RETRY_MS;
-      }
-
-      return;
-    }
-
-    if (rainDetected) {
-      if (millis() >= nextWeatherRetryAt) {
-        Serial.println(
-          "Automatic watering paused: rain detected."
-        );
-
-        nextWeatherRetryAt =
-          millis() + WEATHER_RETRY_MS;
-      }
-
-      return;
-    }
-
-    beginAutomaticCycle();
   }
 }
 
-// =====================================================
-// HTTPS REQUEST HELPERS
-// =====================================================
+// ==========================================
+// WEATHER STATUS
+// ==========================================
 
-bool performGET(
-  const String& path,
-  String& responseBody
+void updateWeatherFromJson(JsonDocument& doc) {
+  weatherAvailable = doc["weatherAvailable"] | false;
+  isRaining = doc["isRaining"] | true;
+
+  weatherDescription =
+    doc["weatherDescription"] | "Weather unavailable";
+}
+
+// ==========================================
+// TIMER STATUS
+// ==========================================
+
+void updateTimerStatus() {
+  unsigned long now = millis();
+
+  if (!autoMode && pumpState) {
+    timerState = "MANUAL";
+    timerRemainingMs = 0;
+    return;
+  }
+
+  if (automaticWateringActive) {
+    unsigned long elapsed = now - wateringStartedAt;
+
+    if (elapsed >= WATER_DURATION) {
+      timerRemainingMs = 0;
+    } else {
+      timerRemainingMs = WATER_DURATION - elapsed;
+    }
+
+    timerState = "WATERING";
+    return;
+  }
+
+  if (cooldownActive) {
+    unsigned long elapsed = now - cooldownStartedAt;
+
+    if (elapsed >= COOLDOWN_DURATION) {
+      timerRemainingMs = 0;
+    } else {
+      timerRemainingMs = COOLDOWN_DURATION - elapsed;
+    }
+
+    timerState = "COOLDOWN";
+    return;
+  }
+
+  timerState = "IDLE";
+  timerRemainingMs = 0;
+}
+
+// ==========================================
+// STOP AUTOMATIC WATERING
+// ==========================================
+
+void stopAutomaticWatering() {
+  setPump(false);
+
+  automaticWateringActive = false;
+
+  cooldownActive = true;
+  cooldownStartedAt = millis();
+
+  Serial.println("Automatic watering stopped.");
+  Serial.println("Cooldown started.");
+}
+
+// ==========================================
+// MANUAL COMMAND HANDLING
+// ==========================================
+
+void processManualCommand(
+  const String& command,
+  const String& commandId
 ) {
-  WiFiClientSecure client;
+  if (command == "on") {
+    automaticWateringActive = false;
+    cooldownActive = false;
 
-  // Use the ESP32 certificate bundle for TLS verification.
-  client.useBuiltinCACertBundle();
+    setPump(true);
 
-  HTTPClient http;
-
-  String url = String(BACKEND_URL) + path;
-
-  if (!http.begin(client, url)) {
-    return false;
+    Serial.println("Manual pump ON command received.");
   }
 
-  http.setTimeout(10000);
+  else if (command == "off") {
+    automaticWateringActive = false;
 
-  int code = http.GET();
+    setPump(false);
 
-  if (code == HTTP_CODE_OK) {
-    responseBody = http.getString();
-    http.end();
-    return true;
+    Serial.println("Pump OFF command received.");
   }
 
-  Serial.printf("GET failed: HTTP %d\n", code);
-
-  http.end();
-  return false;
+  lastProcessedCommandId = commandId;
 }
 
-bool performPOST(
-  const String& path,
-  const String& body
-) {
-  WiFiClientSecure client;
+// ==========================================
+// CHECK BACKEND COMMANDS
+// ==========================================
 
-  client.useBuiltinCACertBundle();
-
-  HTTPClient http;
-
-  String url = String(BACKEND_URL) + path;
-
-  if (!http.begin(client, url)) {
-    return false;
-  }
-
-  http.addHeader(
-    "Content-Type",
-    "application/json"
-  );
-
-  http.setTimeout(10000);
-
-  int code = http.POST(body);
-
-  bool success =
-    code >= 200 && code < 300;
-
-  if (!success) {
-    Serial.printf("POST failed: HTTP %d\n", code);
-  }
-
-  http.end();
-
-  return success;
-}
-
-// =====================================================
-// BACKEND COMMAND POLLING
-// =====================================================
-
-void pollBackendCommands() {
+void checkCommands() {
   String response;
 
-  if (!performGET("/commands", response)) {
-    backendAvailable = false;
-
-    Serial.println(
-      "Backend command request failed. Relays OFF."
-    );
-
-    allRelaysOff();
+  if (!backendRequest(
+        "/commands",
+        "GET",
+        "",
+        response
+      )) {
+    Serial.println("Could not retrieve commands.");
     return;
   }
 
@@ -561,257 +402,251 @@ void pollBackendCommands() {
     deserializeJson(doc, response);
 
   if (error) {
-    backendAvailable = false;
-    allRelaysOff();
-
-    Serial.println("Invalid backend command JSON.");
+    Serial.println("Command JSON parsing failed.");
     return;
   }
 
-  backendAvailable = true;
+  String receivedMode = doc["mode"] | "manual";
 
-  const char* mode =
-    doc["mode"] | "auto";
+  bool previousAutoMode = autoMode;
 
-  String newMode = String(mode);
-
-  bool weather =
-    doc["weatherAvailable"] | false;
-
-  bool rain =
-    doc["rainDetected"] | true;
-
-  weatherAvailable = weather;
-  rainDetected = rain;
-
-  // Handle mode changes.
-  if (newMode != operatingMode) {
-    allRelaysOff();
-
-    operatingMode = newMode;
-
-    if (operatingMode == "auto") {
-      nextCycleAt = millis();
-      nextWeatherRetryAt = 0;
-
-      Serial.println("Operating mode: AUTO");
-    } else {
-      Serial.println("Operating mode: MANUAL");
-    }
-  }
-
-  const char* command =
-    doc["manualCommand"] | "";
-
-  String manualCommand = String(command);
-
-  if (manualCommand == "on") {
-    applyManualState(true);
-  }
-
-  if (manualCommand == "off") {
-    manualPumpOn = false;
-
-    for (int i = 0; i < ZONES; i++) {
-      setZoneRelay(i, false);
-    }
-
-    activeZone = -1;
-    runState = IDLE;
-
-    Serial.println("Manual OFF command received.");
-  }
-}
-
-// =====================================================
-// TELEMETRY
-// =====================================================
-
-void postTelemetry() {
-  JsonDocument doc;
-
-  doc["ip"] = WiFi.localIP().toString();
-  doc["uptime"] = millis() / 1000;
-  doc["mode"] = operatingMode;
-
-  doc["weatherAvailable"] = weatherAvailable;
-  doc["rainDetected"] = rainDetected;
-
-  JsonArray arr =
-    doc["zones"].to<JsonArray>();
-
-  bool anyRelayOn = false;
-
-  for (int i = 0; i < ZONES; i++) {
-    JsonObject zone =
-      arr.add<JsonObject>();
-
-    zone["zone"] = i + 1;
-    zone["connected"] = zones[i].connected;
-
-    if (zones[i].connected) {
-      zone["percentage"] =
-        zones[i].percentage;
-    } else {
-      zone["percentage"] = nullptr;
-    }
-
-    zone["raw"] = zones[i].raw;
-    zone["threshold"] = thresholds[i];
-    zone["relayOn"] = zones[i].relayOn;
-
-    anyRelayOn =
-      anyRelayOn || zones[i].relayOn;
-  }
-
-  doc["pumpState"] = anyRelayOn;
-
-  String body;
-  serializeJson(doc, body);
-
-  if (!performPOST("/telemetry", body)) {
-    backendAvailable = false;
-
-    Serial.println(
-      "Telemetry failed. Stopping all relays."
-    );
-
-    allRelaysOff();
-    return;
-  }
-
-  backendAvailable = true;
-
-  Serial.println("Telemetry successfully sent.");
-}
-
-// =====================================================
-// WIFI
-// =====================================================
-
-void connectWiFi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  Serial.print("Connecting to Wi-Fi");
-
-  unsigned long started = millis();
-
-  while (
-    WiFi.status() != WL_CONNECTED &&
-    millis() - started < 20000
-  ) {
-    delay(500);
-    Serial.print(".");
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWi-Fi connected.");
-
-    Serial.print("ESP32 IP: ");
-    Serial.println(WiFi.localIP());
+  if (receivedMode == "auto") {
+    autoMode = true;
   } else {
-    Serial.println(
-      "\nWi-Fi connection failed. Relays OFF."
-    );
+    autoMode = false;
+  }
 
-    allRelaysOff();
+  // Stop the pump when changing operating modes.
+  if (previousAutoMode != autoMode) {
+    setPump(false);
+    automaticWateringActive = false;
+    cooldownActive = false;
+
+    Serial.print("Operating mode changed to: ");
+    Serial.println(autoMode ? "AUTO" : "MANUAL");
+  }
+
+  updateWeatherFromJson(doc);
+
+  String commandId = "";
+
+  if (!doc["commandId"].isNull()) {
+    commandId = doc["commandId"].as<String>();
+  }
+
+  String command = doc["manualCommand"] | "";
+
+  // Process each queued command only once.
+  if (commandId.length() > 0 &&
+      commandId != lastProcessedCommandId) {
+
+    if (command == "on" || command == "off") {
+      processManualCommand(command, commandId);
+    }
   }
 }
 
-// =====================================================
-// SETUP
-// =====================================================
+// ==========================================
+// AUTOMATIC WATERING
+// ==========================================
 
-void setup() {
-  Serial.begin(115200);
+bool anyZoneNeedsWater() {
+  for (int i = 0; i < 3; i++) {
+    if (!SENSOR_ENABLED[i]) {
+      continue;
+    }
 
-  // Initialize all relay outputs OFF first.
-  for (int i = 0; i < ZONES; i++) {
-    digitalWrite(relayPins[i], RELAY_OFF);
-    pinMode(relayPins[i], OUTPUT);
-
-    pinMode(sensorPins[i], INPUT);
-    analogSetPinAttenuation(
-      sensorPins[i],
-      ADC_11db
-    );
+    if (zones[i].connected &&
+        zones[i].moisture < MOISTURE_THRESHOLD[i]) {
+      return true;
+    }
   }
 
-  analogReadResolution(12);
-
-  allRelaysOff();
-
-  connectWiFi();
-
-  nextCycleAt = millis();
-  nextWeatherRetryAt = 0;
-
-  Serial.println();
-  Serial.println("AgriSmart ESP32 initialized.");
-  Serial.println("Sensor pins: 35, 34, 33");
-  Serial.println("Relay pins: 25, 26, 27");
-  Serial.println("Backend: Render HTTPS");
+  return false;
 }
 
-// =====================================================
-// MAIN LOOP
-// =====================================================
+void automaticWatering() {
+  if (!autoMode) {
+    return;
+  }
 
-void loop() {
   if (WiFi.status() != WL_CONNECTED) {
-    allRelaysOff();
+    if (pumpState || automaticWateringActive) {
+      setPump(false);
+      automaticWateringActive = false;
+    }
+    return;
+  }
 
-    WiFi.reconnect();
-
-    delay(1000);
+  // Weather must be available and dry.
+  // Otherwise automatic watering is blocked.
+  if (!weatherAvailable || isRaining) {
+    if (automaticWateringActive) {
+      stopAutomaticWatering();
+    }
     return;
   }
 
   unsigned long now = millis();
 
-  // Read sensors.
-  if (
-    now - lastSensorRead >=
-    SENSOR_INTERVAL_MS
-  ) {
-    lastSensorRead = now;
-
-    readAllSensors();
-
-    // Keep manual mode limited to valid sensor zones.
-    if (
-      operatingMode == "manual" &&
-      manualPumpOn
-    ) {
-      applyManualOutputs();
+  // Currently watering.
+  if (automaticWateringActive) {
+    if (now - wateringStartedAt >= WATER_DURATION) {
+      stopAutomaticWatering();
     }
+    return;
   }
 
-  // Poll Render commands.
-  if (
-    now - lastCommandPoll >=
-    COMMAND_INTERVAL_MS
-  ) {
-    lastCommandPoll = now;
+  // Cooldown period.
+  if (cooldownActive) {
+    if (now - cooldownStartedAt < COOLDOWN_DURATION) {
+      return;
+    }
 
-    pollBackendCommands();
+    cooldownActive = false;
+    Serial.println("Cooldown completed.");
   }
 
-  // Automatic watering.
-  if (backendAvailable) {
-    updateAutomaticSystem();
+  // Start one shared pump cycle if any enabled zone needs water.
+  if (anyZoneNeedsWater()) {
+    automaticWateringActive = true;
+    wateringStartedAt = now;
+
+    setPump(true);
+
+    Serial.println("Automatic watering started.");
   }
+}
+
+// ==========================================
+// SEND TELEMETRY TO BACKEND
+// ==========================================
+
+void sendTelemetry() {
+  JsonDocument doc;
+
+  doc["pumpState"] = pumpState;
+  doc["mode"] = autoMode ? "auto" : "manual";
+  doc["uptime"] = millis() / 1000;
+  doc["ip"] = espIp;
+
+  doc["timerState"] = timerState;
+  doc["timerRemainingMs"] = timerRemainingMs;
+
+  doc["lastCommandId"] = lastProcessedCommandId;
+
+  JsonArray zoneArray = doc["zones"].to<JsonArray>();
+
+  for (int i = 0; i < 3; i++) {
+    JsonObject zone = zoneArray.add<JsonObject>();
+
+    zone["zone"] = i + 1;
+    zone["raw"] = zones[i].raw;
+    zone["percentage"] = zones[i].moisture;
+    zone["connected"] = zones[i].connected;
+    zone["sensorConnected"] = zones[i].connected;
+    zone["relayOn"] = pumpState;
+  }
+
+  String body;
+  serializeJson(doc, body);
+
+  String response;
+
+  if (backendRequest(
+        "/telemetry",
+        "POST",
+        body,
+        response
+      )) {
+    Serial.println("Telemetry sent.");
+  } else {
+    Serial.println("Telemetry failed.");
+  }
+}
+
+// ==========================================
+// SETUP
+// ==========================================
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println();
+  Serial.println("================================");
+  Serial.println("       AGRISMART ESP32");
+  Serial.println("================================");
+
+  // Configure relay output.
+  pinMode(RELAY_PIN, OUTPUT);
+
+  // Start with pump OFF.
+  setPump(false);
+
+  // Configure analog resolution.
+  analogReadResolution(12);
+
+  // ESP32 ADC input attenuation.
+  for (int i = 0; i < 3; i++) {
+    pinMode(SENSOR_PINS[i], INPUT);
+    analogSetPinAttenuation(
+      SENSOR_PINS[i],
+      ADC_11db
+    );
+  }
+
+  connectWiFi();
+
+  readSensors();
+
+  Serial.println("Setup completed.");
+}
+
+// ==========================================
+// MAIN LOOP
+// ==========================================
+
+void loop() {
+  unsigned long now = millis();
+
+  // Reconnect WiFi if necessary.
+  if (WiFi.status() != WL_CONNECTED) {
+    setPump(false);
+    automaticWateringActive = false;
+
+    if (now - lastCommandCheck >= 10000) {
+      lastCommandCheck = now;
+      connectWiFi();
+    }
+
+    delay(10);
+    return;
+  }
+
+  // Read soil sensors.
+  if (now - lastSensorRead >= SENSOR_INTERVAL) {
+    lastSensorRead = now;
+    readSensors();
+  }
+
+  // Retrieve backend commands.
+  if (now - lastCommandCheck >= COMMAND_INTERVAL) {
+    lastCommandCheck = now;
+    checkCommands();
+  }
+
+  // Run automatic watering logic.
+  automaticWatering();
+
+  // Update countdown.
+  updateTimerStatus();
 
   // Send telemetry.
-  if (
-    now - lastTelemetryPost >=
-    TELEMETRY_INTERVAL_MS
-  ) {
-    lastTelemetryPost = now;
-
-    postTelemetry();
+  if (now - lastTelemetry >= TELEMETRY_INTERVAL) {
+    lastTelemetry = now;
+    sendTelemetry();
   }
 
-  delay(20);
+  delay(10);
 }
