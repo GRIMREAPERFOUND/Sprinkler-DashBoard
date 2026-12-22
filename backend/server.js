@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 const express = require("express");
@@ -14,14 +13,16 @@ const WEATHER_REFRESH_MS = 10 * 60 * 1000;
 app.use(cors({ origin: true }));
 app.use(express.json({ limit: "100kb" }));
 
-let nextCommandId = 1;
+// Use a timestamp-based starting ID to reduce collisions
+// when the Render service restarts.
+let nextCommandId = Date.now();
 
 const state = {
   lastTelemetryAt: 0,
   ip: "--",
   uptime: 0,
 
-  pumpState: false,
+  relayState: false,
   mode: "auto",
 
   timerState: "IDLE",
@@ -29,9 +30,30 @@ const state = {
   lastCommandId: 0,
 
   zones: [
-    { zone: 1, connected: false, percentage: null, raw: null, threshold: 45, relayOn: false },
-    { zone: 2, connected: false, percentage: null, raw: null, threshold: 55, relayOn: false },
-    { zone: 3, connected: false, percentage: null, raw: null, threshold: 60, relayOn: false }
+    {
+      zone: 1,
+      connected: false,
+      percentage: null,
+      raw: null,
+      threshold: 45,
+      relayOn: false
+    },
+    {
+      zone: 2,
+      connected: false,
+      percentage: null,
+      raw: null,
+      threshold: 55,
+      relayOn: false
+    },
+    {
+      zone: 3,
+      connected: false,
+      percentage: null,
+      raw: null,
+      threshold: 60,
+      relayOn: false
+    }
   ],
 
   command: null,
@@ -43,8 +65,10 @@ const state = {
 };
 
 function isDeviceOnline() {
-  return state.lastTelemetryAt > 0 &&
-    Date.now() - state.lastTelemetryAt < 12000;
+  return (
+    state.lastTelemetryAt > 0 &&
+    Date.now() - state.lastTelemetryAt < 12000
+  );
 }
 
 function queueCommand(action) {
@@ -83,7 +107,8 @@ async function updateWeather() {
       String(item.main || "").toLowerCase()
     );
 
-    const rainy = Boolean(data.rain) ||
+    const rainy =
+      Boolean(data.rain) ||
       Boolean(data.snow) ||
       conditions.some(condition =>
         ["rain", "drizzle", "thunderstorm", "snow"].includes(condition)
@@ -91,14 +116,19 @@ async function updateWeather() {
 
     state.weatherAvailable = true;
     state.rainDetected = rainy;
+
     state.weatherDescription =
       data.weather?.[0]?.description || "Weather available";
+
     state.weatherCheckedAt = new Date().toISOString();
 
   } catch (error) {
     state.weatherAvailable = false;
     state.rainDetected = true;
-    state.weatherDescription = `Weather unavailable: ${error.message}`;
+
+    state.weatherDescription =
+      `Weather unavailable: ${error.message}`;
+
     state.weatherCheckedAt = new Date().toISOString();
 
     console.error(state.weatherDescription);
@@ -108,7 +138,10 @@ async function updateWeather() {
 updateWeather();
 setInterval(updateWeather, WEATHER_REFRESH_MS);
 
+// ==========================================
 // HEALTH
+// ==========================================
+
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
@@ -117,18 +150,24 @@ app.get("/health", (_req, res) => {
   });
 });
 
+// ==========================================
 // DASHBOARD STATUS
+// ==========================================
+
 app.get("/status", (_req, res) => {
   res.json({
     online: isDeviceOnline(),
+
     ip: state.ip,
     uptime: state.uptime,
 
-    pumpState: state.pumpState,
+    relayState: state.relayState,
     mode: state.mode,
 
     timerState: state.timerState,
     timerRemainingMs: state.timerRemainingMs,
+
+    lastCommandId: state.lastCommandId,
 
     zones: state.zones,
 
@@ -139,28 +178,38 @@ app.get("/status", (_req, res) => {
   });
 });
 
+// ==========================================
 // MOISTURE
+// ==========================================
+
 app.get("/moisture/:zone", (req, res) => {
   const number = Number(req.params.zone);
 
   if (![1, 2, 3].includes(number)) {
-    return res.status(400).json({ error: "Invalid zone" });
+    return res.status(400).json({
+      error: "Invalid zone"
+    });
   }
 
   if (!isDeviceOnline()) {
-    return res.status(503).json({ error: "ESP32 offline" });
+    return res.status(503).json({
+      error: "ESP32 offline"
+    });
   }
 
   res.json(state.zones[number - 1]);
 });
 
-// MANUAL PUMP CONTROL
-app.post("/pump/:action", (req, res) => {
+// ==========================================
+// MANUAL RELAY CONTROL
+// ==========================================
+
+app.post("/relay/:action", (req, res) => {
   const action = String(req.params.action).toLowerCase();
 
   if (!["on", "off"].includes(action)) {
     return res.status(400).json({
-      error: "Use /pump/on or /pump/off"
+      error: "Use /relay/on or /relay/off"
     });
   }
 
@@ -171,6 +220,7 @@ app.post("/pump/:action", (req, res) => {
   }
 
   state.mode = "manual";
+
   queueCommand(action);
 
   res.json({
@@ -181,7 +231,10 @@ app.post("/pump/:action", (req, res) => {
   });
 });
 
+// ==========================================
 // OPERATING MODE
+// ==========================================
+
 app.post("/mode/:mode", (req, res) => {
   const mode = String(req.params.mode).toLowerCase();
 
@@ -199,7 +252,7 @@ app.post("/mode/:mode", (req, res) => {
 
   state.mode = mode;
 
-  // Always stop the pump when changing operating mode.
+  // Turn the relay OFF when changing modes.
   queueCommand("off");
 
   res.json({
@@ -210,7 +263,10 @@ app.post("/mode/:mode", (req, res) => {
   });
 });
 
+// ==========================================
 // ESP32 COMMAND POLLING
+// ==========================================
+
 app.get("/commands", (_req, res) => {
   res.json({
     mode: state.mode,
@@ -219,14 +275,17 @@ app.get("/commands", (_req, res) => {
     manualCommand: state.command?.action || "",
 
     weatherAvailable: state.weatherAvailable,
-    rainDetected: state.rainDetected
+    rainDetected: state.rainDetected,
+    weatherDescription: state.weatherDescription
   });
 
-  // Do not delete the command here.
-  // It is removed only after ESP32 acknowledges it.
+  // Keep pending commands until ESP32 acknowledges them.
 });
 
+// ==========================================
 // ESP32 TELEMETRY
+// ==========================================
+
 app.post("/telemetry", (req, res) => {
   const body = req.body || {};
 
@@ -237,11 +296,15 @@ app.post("/telemetry", (req, res) => {
   }
 
   state.lastTelemetryAt = Date.now();
+
   state.ip = String(body.ip || "--");
   state.uptime = Number(body.uptime || 0);
 
-  state.pumpState = body.pumpState === true;
+  // Only the commanded software state is reported here.
+  state.relayState = body.relayState === true;
+
   state.timerState = String(body.timerState || "IDLE");
+
   state.timerRemainingMs = Math.max(
     0,
     Number(body.timerRemainingMs || 0)
@@ -254,6 +317,7 @@ app.post("/telemetry", (req, res) => {
 
     return {
       zone: index + 1,
+
       connected,
 
       percentage:
@@ -263,26 +327,40 @@ app.post("/telemetry", (req, res) => {
 
       raw: Number.isFinite(raw) ? raw : null,
 
-      threshold: Number(zone.threshold || [45, 55, 60][index]),
-      relayOn: body.pumpState === true
+      threshold: Number(
+        zone.threshold || [45, 55, 60][index]
+      ),
+
+      relayOn: state.relayState
     };
   });
 
-  // Acknowledge a command only when ESP32 reports its ID.
+  // Acknowledge only the matching queued command.
   const acknowledgedId = Number(body.lastCommandId || 0);
+
+  state.lastCommandId = acknowledgedId;
 
   if (
     state.command &&
     acknowledgedId === state.command.id
   ) {
     state.command = null;
+
+    console.log(
+      `Command ${acknowledgedId} acknowledged by ESP32.`
+    );
   }
 
   res.json({
     ok: true,
+    relayState: state.relayState,
     acknowledgedCommandId: acknowledgedId
   });
 });
+
+// ==========================================
+// SERVER
+// ==========================================
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`AgriSmart backend running on port ${PORT}`);
