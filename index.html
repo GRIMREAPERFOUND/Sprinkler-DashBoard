@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -32,12 +31,12 @@ body {
   background:linear-gradient(90deg,#3b82f6 0%,#06b6d4 50%,#10b981 100%);
   transition:width .4s ease;
 }
-.pump-btn {transition:all .3s ease;cursor:pointer}
-.pump-btn:disabled,.mode-btn:disabled {opacity:.5;cursor:not-allowed}
-.pump-on {background:linear-gradient(135deg,#10b981,#059669)}
-.pump-off {background:linear-gradient(135deg,#ef4444,#dc2626)}
-.pump-btn.loading {color:transparent;position:relative}
-.pump-btn.loading::after {
+.relay-btn {transition:all .3s ease;cursor:pointer}
+.relay-btn:disabled,.mode-btn:disabled {opacity:.5;cursor:not-allowed}
+.relay-on {background:linear-gradient(135deg,#10b981,#059669)}
+.relay-off {background:linear-gradient(135deg,#ef4444,#dc2626)}
+.relay-btn.loading {color:transparent;position:relative}
+.relay-btn.loading::after {
   content:'';
   position:absolute;
   width:20px;height:20px;
@@ -81,24 +80,24 @@ body {
     </div>
   </div>
 
-  <!-- PUMP CONTROL -->
+  <!-- RELAY CONTROL -->
   <div class="glass-panel rounded-2xl p-4 flex flex-wrap items-center gap-4">
     <div class="flex items-center gap-3">
       <div class="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
         <i data-lucide="power" class="w-5 h-5 text-blue-600"></i>
       </div>
       <div>
-        <p class="text-xs text-slate-500 font-medium">Main Pump</p>
-        <p class="text-sm font-bold" id="pump-status">Standby</p>
+        <p class="text-xs text-slate-500 font-medium">Main Relay</p>
+        <p class="text-sm font-bold" id="relay-status">Standby</p>
       </div>
     </div>
     <div class="h-8 w-px bg-slate-200"></div>
     <div class="flex gap-3">
-      <button id="btn-pump-on" class="pump-btn pump-on text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
-        <i data-lucide="zap" class="w-4 h-4"></i> Pump ON
+      <button id="btn-relay-on" class="relay-btn relay-on text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
+        <i data-lucide="zap" class="w-4 h-4"></i> Relay ON
       </button>
-      <button id="btn-pump-off" class="pump-btn pump-off text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
-        <i data-lucide="power-off" class="w-4 h-4"></i> Pump OFF
+      <button id="btn-relay-off" class="relay-btn relay-off text-white px-5 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2">
+        <i data-lucide="power-off" class="w-4 h-4"></i> Relay OFF
       </button>
     </div>
   </div>
@@ -112,7 +111,7 @@ body {
         <i data-lucide="settings" class="w-5 h-5 text-cyan-600"></i>
         Operating Mode
       </h2>
-      <p class="text-sm text-slate-500 mt-1">Select automatic watering or manual pump control.</p>
+      <p class="text-sm text-slate-500 mt-1">Select automatic operation or manual relay control.</p>
       <p class="text-sm font-semibold mt-2">
         Current Mode: <span id="mode-status" class="text-slate-500">Checking...</span>
       </p>
@@ -129,7 +128,7 @@ body {
     </div>
   </div>
   <p class="text-xs text-slate-500 mt-3">
-    Automatic OFF switches to manual mode. Use the pump buttons for manual operation.
+    Automatic OFF switches to manual mode. Use the relay buttons for manual operation.
   </p>
 </div>
 
@@ -167,8 +166,8 @@ body {
         <i data-lucide="zap" class="w-6 h-6 text-orange-500"></i>
       </div>
       <div>
-        <p class="text-xs text-slate-500">Pump State</p>
-        <p class="text-2xl font-bold" id="pump-state-display">OFF</p>
+        <p class="text-xs text-slate-500">Relay State</p>
+        <p class="text-2xl font-bold" id="relay-state-display">OFF</p>
       </div>
     </div>
   </div>
@@ -334,29 +333,33 @@ body {
 </div>
 
 <script>
-// ==========================================
-// BACKEND CONFIGURATION
-// ==========================================
-
-const BACKEND_URL = 'https://this-f-plant-has-too-much-work-dashboard.onrender.com';
+const BACKEND_URL =
+  'https://this-f-plant-has-too-much-work-dashboard.onrender.com';
 
 let latestStatus = null;
 let requestInProgress = false;
 let timerRemaining = 0;
 let timerState = 'IDLE';
-let timerTick = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   lucide.createIcons();
   updateGreeting();
+
   document.getElementById('debug-url').textContent = BACKEND_URL;
 
-  document.getElementById('btn-pump-on').addEventListener('click', () => controlPump('on'));
-  document.getElementById('btn-pump-off').addEventListener('click', () => controlPump('off'));
-  document.getElementById('btn-auto-mode').addEventListener('click', () => setOperatingMode('auto'));
-  document.getElementById('btn-manual-mode').addEventListener('click', () => setOperatingMode('manual'));
+  document.getElementById('btn-relay-on')
+    .addEventListener('click', () => controlRelay('on'));
 
-  timerTick = setInterval(() => {
+  document.getElementById('btn-relay-off')
+    .addEventListener('click', () => controlRelay('off'));
+
+  document.getElementById('btn-auto-mode')
+    .addEventListener('click', () => setOperatingMode('auto'));
+
+  document.getElementById('btn-manual-mode')
+    .addEventListener('click', () => setOperatingMode('manual'));
+
+  setInterval(() => {
     if (timerRemaining > 0) {
       timerRemaining = Math.max(0, timerRemaining - 1000);
       renderTimer();
@@ -371,35 +374,46 @@ document.addEventListener('DOMContentLoaded', () => {
 function updateGreeting() {
   const hour = new Date().getHours();
   document.getElementById('greeting').textContent =
-    hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
+    hour < 12 ? 'Good Morning' :
+    hour < 17 ? 'Good Afternoon' : 'Good Evening';
 }
 
 function log(message, type = 'info') {
   const el = document.getElementById('system-log');
+
   const colors = {
-    info:'text-blue-400',
-    success:'text-green-400',
-    error:'text-red-400',
-    warn:'text-yellow-400'
+    info: 'text-blue-400',
+    success: 'text-green-400',
+    error: 'text-red-400',
+    warn: 'text-yellow-400'
   };
+
   const entry = document.createElement('div');
   entry.className = colors[type] || colors.info;
-  entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+  entry.textContent =
+    `[${new Date().toLocaleTimeString()}] ${message}`;
+
   el.appendChild(entry);
   el.scrollTop = el.scrollHeight;
 }
 
 function showToast(message, type = 'info') {
   const colors = {
-    success:'bg-emerald-500',
-    error:'bg-red-500',
-    info:'bg-blue-500',
-    warn:'bg-yellow-500'
+    success: 'bg-emerald-500',
+    error: 'bg-red-500',
+    info: 'bg-blue-500',
+    warn: 'bg-yellow-500'
   };
+
   const toast = document.createElement('div');
-  toast.className = `toast ${colors[type] || colors.info} text-white px-4 py-3 rounded-xl shadow-lg min-w-[250px] text-sm font-medium`;
+
+  toast.className =
+    `toast ${colors[type] || colors.info} text-white px-4 py-3 rounded-xl shadow-lg min-w-[250px] text-sm font-medium`;
+
   toast.textContent = message;
+
   document.getElementById('toast-container').appendChild(toast);
+
   setTimeout(() => toast.remove(), 4000);
 }
 
@@ -410,11 +424,11 @@ async function apiFetch(path, options = {}, timeoutMs = 12000) {
   try {
     return await fetch(`${BACKEND_URL}${path}`, {
       ...options,
-      mode:'cors',
-      signal:controller.signal,
-      headers:{
-        Accept:'application/json',
-        ...(options.body ? {'Content-Type':'application/json'} : {}),
+      mode: 'cors',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? {'Content-Type': 'application/json'} : {}),
         ...(options.headers || {})
       }
     });
@@ -424,31 +438,37 @@ async function apiFetch(path, options = {}, timeoutMs = 12000) {
 }
 
 function setControlsDisabled(disabled) {
-  document.getElementById('btn-pump-on').disabled = disabled;
-  document.getElementById('btn-pump-off').disabled = disabled;
+  document.getElementById('btn-relay-on').disabled = disabled;
+  document.getElementById('btn-relay-off').disabled = disabled;
   document.getElementById('btn-auto-mode').disabled = disabled;
   document.getElementById('btn-manual-mode').disabled = disabled;
 }
 
 async function refreshAllData() {
   if (requestInProgress) return;
+
   requestInProgress = true;
 
   try {
     const response = await apiFetch('/status');
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
 
     const data = await response.json();
     latestStatus = data;
 
     updateConnectionStatus(true, data.online);
     updateModeDisplay(data.mode);
-    updatePumpDisplay(data.pumpState === true);
+    updateRelayDisplay(data.relayState === true);
     updateTimerDisplay(data);
     updateWeatherDisplay(data);
 
     document.getElementById('esp-ip').textContent = data.ip || '--';
-    document.getElementById('uptime-display').textContent = formatUptime(data.uptime || 0);
+
+    document.getElementById('uptime-display').textContent =
+      formatUptime(data.uptime || 0);
 
     if (Array.isArray(data.zones)) {
       data.zones.forEach((zone, index) => {
@@ -456,20 +476,31 @@ async function refreshAllData() {
       });
     }
 
-    log(data.online ? 'ESP32 telemetry online.' : 'Backend online; ESP32 offline.',
-      data.online ? 'success' : 'warn');
+    log(
+      data.online
+        ? 'ESP32 telemetry online.'
+        : 'Backend online; ESP32 offline.',
+      data.online ? 'success' : 'warn'
+    );
 
   } catch (error) {
     latestStatus = null;
+
     updateConnectionStatus(false, false, error.message);
     updateModeDisplay(null);
+
     log(`Connection failed: ${error.message}`, 'error');
+
   } finally {
     requestInProgress = false;
   }
 }
 
-function updateConnectionStatus(backendOnline, deviceOnline, errorMessage = '') {
+function updateConnectionStatus(
+  backendOnline,
+  deviceOnline,
+  errorMessage = ''
+) {
   const status = document.getElementById('conn-status');
   const indicator = document.getElementById('conn-indicator');
   const panel = document.getElementById('connection-panel');
@@ -477,22 +508,39 @@ function updateConnectionStatus(backendOnline, deviceOnline, errorMessage = '') 
   if (backendOnline && deviceOnline) {
     status.textContent = 'ESP32 Online';
     status.className = 'text-sm font-bold text-emerald-600';
-    indicator.className = 'inline-block w-2 h-2 rounded-full bg-emerald-500';
+
+    indicator.className =
+      'inline-block w-2 h-2 rounded-full bg-emerald-500';
+
     panel.classList.add('hidden');
     setControlsDisabled(false);
+
   } else if (backendOnline) {
     status.textContent = 'ESP32 Offline';
     status.className = 'text-sm font-bold text-yellow-600';
-    indicator.className = 'inline-block w-2 h-2 rounded-full bg-yellow-500';
+
+    indicator.className =
+      'inline-block w-2 h-2 rounded-full bg-yellow-500';
+
     panel.classList.remove('hidden');
-    document.getElementById('connection-error').textContent = 'Backend is reachable, but ESP32 telemetry is not arriving.';
+
+    document.getElementById('connection-error').textContent =
+      'Backend is reachable, but ESP32 telemetry is not arriving.';
+
     setControlsDisabled(true);
+
   } else {
     status.textContent = 'Backend Offline';
     status.className = 'text-sm font-bold text-red-600';
-    indicator.className = 'inline-block w-2 h-2 rounded-full bg-red-500';
+
+    indicator.className =
+      'inline-block w-2 h-2 rounded-full bg-red-500';
+
     panel.classList.remove('hidden');
-    document.getElementById('connection-error').textContent = errorMessage || 'Cannot connect to backend.';
+
+    document.getElementById('connection-error').textContent =
+      errorMessage || 'Cannot connect to backend.';
+
     setControlsDisabled(true);
   }
 }
@@ -502,17 +550,21 @@ function updateModeDisplay(mode) {
   const auto = document.getElementById('btn-auto-mode');
   const manual = document.getElementById('btn-manual-mode');
 
-  auto.classList.remove('ring-4','ring-emerald-200');
-  manual.classList.remove('ring-4','ring-slate-300');
+  auto.classList.remove('ring-4', 'ring-emerald-200');
+  manual.classList.remove('ring-4', 'ring-slate-300');
 
   if (mode === 'auto') {
     el.textContent = 'AUTOMATIC MODE';
     el.className = 'text-emerald-600 font-bold';
-    auto.classList.add('ring-4','ring-emerald-200');
+
+    auto.classList.add('ring-4', 'ring-emerald-200');
+
   } else if (mode === 'manual') {
     el.textContent = 'MANUAL MODE';
     el.className = 'text-blue-600 font-bold';
-    manual.classList.add('ring-4','ring-slate-300');
+
+    manual.classList.add('ring-4', 'ring-slate-300');
+
   } else {
     el.textContent = 'UNKNOWN';
     el.className = 'text-yellow-600 font-bold';
@@ -526,55 +578,78 @@ async function setOperatingMode(mode) {
   }
 
   setControlsDisabled(true);
+
   try {
-    const response = await apiFetch(`/mode/${mode}`, {method:'POST'});
+    const response = await apiFetch(`/mode/${mode}`, {
+      method: 'POST'
+    });
+
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
 
     showToast(`${mode.toUpperCase()} mode command queued.`, 'info');
     log(`Mode command queued: ${mode}`, 'success');
 
     await wait(1200);
     await refreshAllData();
+
   } catch (error) {
     showToast(error.message, 'error');
     log(`Mode command failed: ${error.message}`, 'error');
+
   } finally {
     setControlsDisabled(!(latestStatus && latestStatus.online));
   }
 }
 
-async function controlPump(action) {
+async function controlRelay(action) {
   if (!latestStatus || !latestStatus.online) {
     showToast('ESP32 is offline.', 'error');
     return;
   }
 
   if (latestStatus.mode === 'auto') {
-    showToast('Switch to Manual Mode before controlling the pump.', 'warn');
+    showToast('Switch to Manual Mode before controlling the relay.', 'warn');
     return;
   }
 
   setControlsDisabled(true);
-  document.getElementById('btn-pump-on').classList.add('loading');
-  document.getElementById('btn-pump-off').classList.add('loading');
+
+  document.getElementById('btn-relay-on').classList.add('loading');
+  document.getElementById('btn-relay-off').classList.add('loading');
 
   try {
-    const response = await apiFetch(`/pump/${action}`, {method:'POST'});
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    const response = await apiFetch(`/relay/${action}`, {
+      method: 'POST'
+    });
 
-    showToast(`Pump ${action.toUpperCase()} command queued. Waiting for device confirmation.`, 'info');
-    log(`Pump ${action} command queued.`, 'success');
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+
+    showToast(
+      `Relay ${action.toUpperCase()} command queued. Waiting for device confirmation.`,
+      'info'
+    );
+
+    log(`Relay ${action} command queued.`, 'success');
 
     await wait(1500);
     await refreshAllData();
+
   } catch (error) {
     showToast(error.message, 'error');
-    log(`Pump command failed: ${error.message}`, 'error');
+    log(`Relay command failed: ${error.message}`, 'error');
+
   } finally {
-    document.getElementById('btn-pump-on').classList.remove('loading');
-    document.getElementById('btn-pump-off').classList.remove('loading');
+    document.getElementById('btn-relay-on').classList.remove('loading');
+    document.getElementById('btn-relay-off').classList.remove('loading');
+
     setControlsDisabled(!(latestStatus && latestStatus.online));
   }
 }
@@ -583,40 +658,56 @@ function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function updatePumpDisplay(isOn) {
-  const status = document.getElementById('pump-status');
-  const display = document.getElementById('pump-state-display');
+function updateRelayDisplay(isOn) {
+  const status = document.getElementById('relay-status');
+  const display = document.getElementById('relay-state-display');
 
-  status.textContent = isOn ? 'Running' : 'Stopped';
-  status.className = isOn ? 'text-sm font-bold text-emerald-600' : 'text-sm font-bold text-slate-600';
+  status.textContent = isOn ? 'ON' : 'OFF';
+
+  status.className = isOn
+    ? 'text-sm font-bold text-emerald-600'
+    : 'text-sm font-bold text-slate-600';
+
   display.textContent = isOn ? 'ON' : 'OFF';
-  display.className = isOn ? 'text-2xl font-bold text-emerald-600' : 'text-2xl font-bold text-slate-800';
+
+  display.className = isOn
+    ? 'text-2xl font-bold text-emerald-600'
+    : 'text-2xl font-bold text-slate-800';
 }
 
 function updateTimerDisplay(data) {
   timerState = String(data.timerState || 'IDLE').toUpperCase();
+
   const remaining = Number(data.timerRemainingMs);
-  timerRemaining = Number.isFinite(remaining) ? Math.max(0, remaining) : 0;
+
+  timerRemaining = Number.isFinite(remaining)
+    ? Math.max(0, remaining)
+    : 0;
 
   const status = document.getElementById('timer-status');
 
   const labels = {
-    WATERING:'Automatic watering in progress',
-    COOLDOWN:'Waiting for next cycle',
-    MANUAL:'Manual pump control',
-    IDLE:'System idle'
+    WATERING: 'Automatic watering in progress',
+    COOLDOWN: 'Waiting for next cycle',
+    MANUAL: 'Manual relay control',
+    IDLE: 'System idle'
   };
 
   status.textContent = labels[timerState] || 'Waiting for data';
+
   status.className = 'text-xs ' +
-    (timerState === 'WATERING' ? 'text-emerald-600' :
-    timerState === 'COOLDOWN' ? 'text-amber-600' : 'text-slate-500');
+    (timerState === 'WATERING'
+      ? 'text-emerald-600'
+      : timerState === 'COOLDOWN'
+        ? 'text-amber-600'
+        : 'text-slate-500');
 
   renderTimer();
 }
 
 function renderTimer() {
   const total = Math.ceil(timerRemaining / 1000);
+
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const seconds = total % 60;
@@ -635,28 +726,40 @@ function updateWeatherDisplay(data) {
     status.textContent = 'Unavailable';
     status.className = 'text-lg font-bold text-red-600';
     description.textContent = 'Automatic watering blocked';
+
   } else if (data.weatherAvailable !== true) {
     status.textContent = 'Unknown';
     status.className = 'text-lg font-bold text-slate-500';
     description.textContent = 'Waiting for weather data';
-  } else if (data.isRaining === true) {
+
+  } else if (data.rainDetected === true) {
     status.textContent = 'Rain Detected';
     status.className = 'text-lg font-bold text-blue-600';
-    description.textContent = data.weatherDescription || 'Automatic watering paused';
+    description.textContent =
+      data.weatherDescription || 'Automatic watering paused';
+
   } else {
     status.textContent = 'No Rain';
     status.className = 'text-lg font-bold text-emerald-600';
-    description.textContent = data.weatherDescription || 'Weather data available';
+    description.textContent =
+      data.weatherDescription || 'Weather data available';
   }
 }
 
 function updateZoneData(zoneId, data) {
-  if (![1,2,3].includes(zoneId)) return;
+  if (![1, 2, 3].includes(zoneId)) return;
 
-  const moisture = document.getElementById(`zone${zoneId}-moisture`);
-  const bar = document.getElementById(`zone${zoneId}-bar`);
-  const status = document.getElementById(`zone${zoneId}-status-text`);
-  const dot = document.getElementById(`zone${zoneId}-status`);
+  const moisture =
+    document.getElementById(`zone${zoneId}-moisture`);
+
+  const bar =
+    document.getElementById(`zone${zoneId}-bar`);
+
+  const status =
+    document.getElementById(`zone${zoneId}-status-text`);
+
+  const dot =
+    document.getElementById(`zone${zoneId}-status`);
 
   const disconnected =
     data.connected === false ||
@@ -667,52 +770,82 @@ function updateZoneData(zoneId, data) {
   if (disconnected) {
     moisture.textContent = '--%';
     bar.style.width = '0%';
+
     status.textContent = 'NO CONNECTION';
-    status.className = 'text-xs px-2 py-1 rounded-full bg-red-100 text-red-700';
+    status.className =
+      'text-xs px-2 py-1 rounded-full bg-red-100 text-red-700';
+
     dot.className = 'w-3 h-3 rounded-full bg-red-500';
+
     document.getElementById(`zone${zoneId}-raw`).textContent = '--';
+
     return;
   }
 
   const percentage = Number(data.percentage);
-  if (data.percentage === null || data.percentage === undefined || !Number.isFinite(percentage)) {
+
+  if (
+    data.percentage === null ||
+    data.percentage === undefined ||
+    !Number.isFinite(percentage)
+  ) {
     moisture.textContent = '--%';
     bar.style.width = '0%';
+
     status.textContent = 'NO DATA';
-    status.className = 'text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700';
+    status.className =
+      'text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700';
+
     dot.className = 'w-3 h-3 rounded-full bg-yellow-500';
+
     return;
   }
 
   const value = Math.max(0, Math.min(100, percentage));
+
   moisture.textContent = `${value}%`;
   bar.style.width = `${value}%`;
 
   let label, badge, dotColor, textColor;
+
   if (value < 30) {
-    label='Dry'; badge='bg-orange-100 text-orange-700';
-    dotColor='bg-orange-500'; textColor='text-orange-600';
+    label = 'Dry';
+    badge = 'bg-orange-100 text-orange-700';
+    dotColor = 'bg-orange-500';
+    textColor = 'text-orange-600';
+
   } else if (value > 70) {
-    label='Wet'; badge='bg-blue-100 text-blue-700';
-    dotColor='bg-blue-500'; textColor='text-blue-600';
+    label = 'Wet';
+    badge = 'bg-blue-100 text-blue-700';
+    dotColor = 'bg-blue-500';
+    textColor = 'text-blue-600';
+
   } else {
-    label='Good'; badge='bg-emerald-100 text-emerald-700';
-    dotColor='bg-emerald-500'; textColor='text-emerald-600';
+    label = 'Good';
+    badge = 'bg-emerald-100 text-emerald-700';
+    dotColor = 'bg-emerald-500';
+    textColor = 'text-emerald-600';
   }
 
   moisture.className = `text-lg font-bold ${textColor}`;
+
   status.textContent = label;
   status.className = `text-xs px-2 py-1 rounded-full ${badge}`;
+
   dot.className = `w-3 h-3 rounded-full ${dotColor}`;
 
   if (data.raw !== undefined) {
     document.getElementById(`zone${zoneId}-raw`).textContent = data.raw;
   }
+
   if (data.temperature !== undefined) {
-    document.getElementById(`zone${zoneId}-temp`).textContent = `${data.temperature}°C`;
+    document.getElementById(`zone${zoneId}-temp`).textContent =
+      `${data.temperature}°C`;
   }
+
   if (data.humidity !== undefined) {
-    document.getElementById(`zone${zoneId}-humidity`).textContent = `${data.humidity}%`;
+    document.getElementById(`zone${zoneId}-humidity`).textContent =
+      `${data.humidity}%`;
   }
 
   document.getElementById(`zone${zoneId}-updated`).textContent =
@@ -723,19 +856,31 @@ async function readMoisture(zoneId) {
   const button = document.querySelector(
     `[data-zone-id="${zoneId}"] button`
   );
+
   const original = button.textContent;
+
   button.disabled = true;
   button.textContent = 'Reading...';
 
   try {
     const response = await apiFetch(`/moisture/${zoneId}`);
+
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || data.status || `HTTP ${response.status}`);
+
+    if (!response.ok) {
+      throw new Error(data.error || data.status || `HTTP ${response.status}`);
+    }
 
     updateZoneData(zoneId, data);
-    showToast(`Zone ${zoneId}: ${data.percentage ?? '--'}%`, 'success');
+
+    showToast(
+      `Zone ${zoneId}: ${data.percentage ?? '--'}%`,
+      'success'
+    );
+
   } catch (error) {
     showToast(`Zone ${zoneId}: ${error.message}`, 'error');
+
   } finally {
     button.disabled = false;
     button.textContent = original;
@@ -745,12 +890,15 @@ async function readMoisture(zoneId) {
 function formatUptime(seconds) {
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
+
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
 window.refreshAllData = refreshAllData;
 window.readMoisture = readMoisture;
 window.setOperatingMode = setOperatingMode;
+window.controlRelay = controlRelay;
 </script>
+
 </body>
 </html>
